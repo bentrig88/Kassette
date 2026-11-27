@@ -7,7 +7,7 @@
  * are composed as weighted blends of percentiles, re-ranked into percentiles:
  *
  *   pace   = P(bpm)
- *   energy = R(0.45·P(loudness) + 0.30·P(onsetRate) + 0.25·P(dynamicComplexity))
+ *   energy = R(0.45·P(loudness) + 0.30·P(onsetRate) − 0.25·P(dynamicComplexity))
  *   mood   = R(0.45·P(centroidHz) + 0.30·P(modeScore) + 0.25·P(danceability))
  *
  * (R = percentile among all tracks' blends.) Blending percentiles (not raw
@@ -18,7 +18,7 @@ import type { TrackFeatures } from './featureCache'
 
 export interface NormalizedFeatures {
   pace: number   // 0–100 percentile of BPM across the library
-  energy: number // 0–100 drive/intensity blend (loudness + activity + dynamics)
+  energy: number // 0–100 drive/intensity blend (loudness + activity + dense, compressed dynamics)
   mood: number   // 0–100 sad→happy blend (brightness + mode + groove)
 }
 
@@ -28,7 +28,14 @@ export interface FeatureNormalizer {
   normalize: (f: TrackFeatures) => NormalizedFeatures
 }
 
-export const ENERGY_WEIGHTS = { loudness: 0.45, onsetRate: 0.3, dynamicComplexity: 0.25 } as const
+// Signed weights (the blends are re-ranked, so only relative size and sign
+// matter). DynamicComplexity is the average deviation from the overall
+// loudness: HIGH for wide-dynamic music (classical, acoustic, jazz), LOW for
+// dense, compressed masters (metal, EDM, modern pop) — so it counts AGAINST
+// energy. With a + sign it put O Fortuna and Ride of the Valkyries at the very
+// bottom; on 52 labelled clips Energy AUC went 0.75 → 0.86 with the sign flipped
+// (0.84 with DC dropped). See docs/audits/2026-11-27-mixtape-filters-audit.md A1.
+export const ENERGY_WEIGHTS = { loudness: 0.45, onsetRate: 0.3, dynamicComplexity: -0.25 } as const
 export const MOOD_WEIGHTS = { centroidHz: 0.45, modeScore: 0.3, danceability: 0.25 } as const
 
 const COMPONENTS = ['bpm', 'loudness', 'onsetRate', 'dynamicComplexity', 'centroidHz', 'modeScore', 'danceability'] as const
