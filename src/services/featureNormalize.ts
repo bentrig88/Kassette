@@ -156,6 +156,20 @@ export function buildNormalizer(featuresMap: Map<string, TrackFeatures>): Featur
   }
 }
 
+// "Free tempo": below this many onsets per second the excerpt has no steady
+// beat (ambient, solo rubato, beatless intros), and any BPM read from it is
+// noise — e.g. Jon Hopkins' "Nightjar" preview: 0.87 onsets/s, read as 139 BPM
+// with no onset periodicity at 139 (published ~89). Every rhythmic clip in the
+// audit's set had ≥ 2.6/s; below 1.5 were only Adagio for Strings, An Ending
+// (Ascent), Nightjar and Gymnopédie No. 1. Uses the stored onsetRate, so no
+// re-analysis.
+export const FREE_TEMPO_ONSET_RATE = 1.5
+
+/** True when the track's BPM is meaningless (no steady beat in its preview). */
+export function isFreeTempo(f: TrackFeatures): boolean {
+  return !f.unanalyzable && f.onsetRate < FREE_TEMPO_ONSET_RATE
+}
+
 // One normalizer per featuresMap identity. The store replaces the Map on every
 // analysis update, so the Map itself is the cache key; old Maps (and their
 // normalizers) are garbage-collected with it.

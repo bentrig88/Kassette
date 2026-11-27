@@ -1,6 +1,6 @@
 import { memo } from 'react'
 import { usePlayerStore } from '../store/playerStore'
-import { getNormalizer } from '../services/featureNormalize'
+import { getNormalizer, isFreeTempo } from '../services/featureNormalize'
 import { TrackScreen } from './TrackScreen'
 import type { Track } from '../types/music'
 import type { TrackFeatures } from '../services/featureCache'
@@ -35,12 +35,12 @@ function TrackDisplayBase({ currentTrack, nextTrack, currentTime, duration, prog
       nowDuration={duration}
       nowProgress={progress}
       nowMeta={currentFeatures && currentNorm
-        ? { bpm: currentFeatures.bpm, nrg: currentNorm.energy, mood: currentNorm.mood }
+        ? { bpm: isFreeTempo(currentFeatures) ? null : currentFeatures.bpm, nrg: currentNorm.energy, mood: currentNorm.mood }
         : null}
       nowMetaFallback={currentFeatures?.unanalyzable ? 'NO PREVIEW' : undefined}
       next={nextTrack ? { name: nextTrack.name, artistName: nextTrack.artistName } : null}
       nextMeta={nextFeatures && nextNorm
-        ? { bpm: nextFeatures.bpm, nrg: nextNorm.energy, mood: nextNorm.mood }
+        ? { bpm: isFreeTempo(nextFeatures) ? null : nextFeatures.bpm, nrg: nextNorm.energy, mood: nextNorm.mood }
         : null}
     />
   )

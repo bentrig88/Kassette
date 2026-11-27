@@ -2,7 +2,7 @@ import { Component, Suspense, lazy, useEffect, useMemo, useRef, useState } from 
 import type { ReactNode } from 'react'
 import { motion } from 'framer-motion'
 import type { Track } from '../types/music'
-import { getNormalizer } from '../services/featureNormalize'
+import { getNormalizer, isFreeTempo } from '../services/featureNormalize'
 import { useAssetPreloader } from '../hooks/useAssetPreloader'
 
 // Lazy: three.js + R3F live in their own chunk (kept out of the main bundle);
@@ -86,7 +86,7 @@ export function LoadingScreen({ libraryProgress, libraryDone, tracksPool, firstB
         const f = featRef.current.get(track.id)
         if (f && !f.unanalyzable) {
           const n = normRef.current.normalize(f)
-          return { bpm: f.bpm, nrg: n.energy, mood: n.mood }
+          return { bpm: isFreeTempo(f) ? null : f.bpm, nrg: n.energy, mood: n.mood }
         }
       }
       return null

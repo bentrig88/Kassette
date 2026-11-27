@@ -1,6 +1,6 @@
 import { GENRES, GENRE_KEYWORDS, GENRE_COLORS } from '../types/music'
 import type { Genre, Cassette, Track, PlaybackState } from '../types/music'
-import { getNormalizer } from './featureNormalize'
+import { getNormalizer, isFreeTempo } from './featureNormalize'
 import type { UnanalyzableReason } from './featureCache'
 import { mapPool } from '../lib/mapPool'
 import { usePlayerStore } from '../store/playerStore'
@@ -309,9 +309,10 @@ export interface TouchedFilters {
  * prefers mid-fast tracks over the very fastest), unlike the old directional-
  * weight scheme where 55 and 100 produced the same order.
  *
- * A track whose (legacy, multifeature) BPM confidence is in Essentia's "low"
- * band gets a Pace penalty, so rubato/ambient detections never rank as a good
- * match for ANY Pace target. This replaced a shrink toward 50, which made
+ * A track whose BPM can't be trusted gets a Pace penalty (pacePenalty): a
+ * free-tempo track (no steady beat in its preview) or a (legacy, multifeature)
+ * BPM confidence in Essentia's "low" band. Rubato/ambient detections then
+ * never rank as a good match for ANY Pace target. This replaced a shrink toward 50, which made
  * shaky tracks look ideal for mid targets and kept confident multifeature
  * tracks from ever reaching the extremes (degara records, with no confidence,
  * then filled 98% of the top 20 at Pace 100). Records without a confidence
@@ -331,6 +332,15 @@ const LOW_CONFIDENCE_PENALTY = 20
 export function lowConfidencePenalty(conf: number | undefined): number {
   if (conf === undefined || conf >= LOW_CONFIDENCE) return 0
   return LOW_CONFIDENCE_PENALTY * (1 - conf / LOW_CONFIDENCE)
+}
+
+/**
+ * Extra Pace distance for a BPM that can't be trusted: the full penalty for a
+ * free-tempo track (no steady beat — see isFreeTempo), the ramp for a legacy
+ * low-confidence one, 0 otherwise. Never a good match for any Pace target.
+ */
+export function pacePenalty(f: import('../services/featureCache').TrackFeatures): number {
+  return isFreeTempo(f) ? LOW_CONFIDENCE_PENALTY : lowConfidencePenalty(f.bpmConfidence)
 }
 
 export function sortTracksByFilters(
@@ -360,7 +370,7 @@ export function sortTracksByFilters(
     const f = featuresMap.get(t.id)!
     const n = norm.normalize(f)
     let d = 0
-    if (touched.tempo) d += Math.abs(tempo - n.pace) + lowConfidencePenalty(f.bpmConfidence)
+    if (touched.tempo) d += Math.abs(tempo - n.pace) + pacePenalty(f)
     if (touched.energy) d += Math.abs(energy - n.energy)
     if (touched.mood) d += Math.abs(mood - n.mood)
     score.set(t.id, d)
