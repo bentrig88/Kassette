@@ -17,18 +17,28 @@ const FLUSH_MS = 1000
 // How many preview clips to fetch + decode + analyze in parallel.
 const CONCURRENCY = 6
 
+// Head start for the active cassette's analysis, counted from the FIRST run of
+// the session (a restart only waits for whatever is left of it).
+const START_DELAY_MS = 10_000
+
 /**
  * Analyzes ALL library tracks in the background using a bounded concurrency
  * pool. Runs after a 10s delay so the active cassette's analysis gets priority.
  * Already-cached tracks are skipped.
+ *
+ * Restarts whenever the track list changes — e.g. the cached library snapshot
+ * is replaced by a revalidated one. (It used to run once per session behind a
+ * started-flag, so a revalidation cancelled it for good.) In-flight tracks of
+ * the cancelled run finish and are kept; the new run skips everything cached.
  */
 export function useBackgroundAnalysis(tracks: Track[]) {
   const bulkAddFeatures = usePlayerStore((s) => s.bulkAddFeatures)
-  const startedRef = useRef(false)
+  const firstRunAtRef = useRef<number | null>(null)
 
   useEffect(() => {
-    if (tracks.length === 0 || startedRef.current) return
-    startedRef.current = true
+    if (tracks.length === 0) return
+    firstRunAtRef.current ??= Date.now()
+    const delay = Math.max(0, START_DELAY_MS - (Date.now() - firstRunAtRef.current))
 
     let cancelled = false
 
@@ -47,7 +57,7 @@ export function useBackgroundAnalysis(tracks: Track[]) {
 
     async function run() {
       // Let the active-cassette analysis run first
-      await new Promise((r) => setTimeout(r, 10_000))
+      if (delay > 0) await new Promise((r) => setTimeout(r, delay))
       if (cancelled) return
 
       // Filter to uncached tracks only (one key read, not N round-trips)
