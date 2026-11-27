@@ -113,6 +113,9 @@ export const REEL_HOLE_R = 5.4
 
 export const WINDOW = { cx: 0, cy: 4.5, w: 21, h: 6.8, r: 0.6 }
 
+/** Genre sticker: .ct-sticker's rect (left 6.55%, top 9.06%, 86.91% × 21.05% of the body). */
+export const STICKER = { cx: 0, cy: TAPE_H / 2 - TAPE_H * (0.0906 + 0.2105 / 2), w: TAPE_W * 0.8691, h: TAPE_H * 0.2105 }
+
 /** Capstan (round) + guide-pin (square) holes on the head-area trapezoid. */
 export const BOTTOM_HOLES = {
   round: { x: 24.2, y: -27.2, r: 1.8 },

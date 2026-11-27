@@ -731,6 +731,21 @@ input[type='range'] {
   text-shadow: 0 2px 18px rgba(0, 0, 0, 0.5);
 }
 
+/* 3D genre tapes (CarouselTapes3D): one full-screen canvas over the carousel
+   (same z, later in the DOM → above its header/arrows, below the Insert button
+   at 31); input stays on the DOM track. Once it has drawn, the DOM tapes are
+   hidden but keep animating (the 3D tapes copy their motion values). */
+.carousel-3d {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+  transition: opacity 0.3s ease-out;
+}
+.carousel-wrapper--3d .cassette-body {
+  visibility: hidden;
+}
+
 .carousel-track-container {
   overflow: visible;
   width: 100%;

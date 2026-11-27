@@ -20,11 +20,20 @@ void import('./components/AuthHero3D')
 const root = createRoot(document.getElementById('root')!)
 
 // DEV ONLY: `/?tape-preview` shows the loading screen without signing in;
-// `/?auth-preview` shows the sign-in screen without signing out.
+// `/?auth-preview` shows the sign-in screen without signing out;
+// `/?player-preview` shows the carousel + player with sample cassettes.
 // `import.meta.env.DEV` is a literal `false` in production builds, so this
 // branch (and the TapePreview chunk) is dropped entirely.
 const params = new URLSearchParams(window.location.search)
-if (import.meta.env.DEV && params.has('auth-preview')) {
+if (import.meta.env.DEV && params.has('player-preview')) {
+  import('./dev/PlayerPreview').then(({ PlayerPreview }) => {
+    root.render(
+      <StrictMode>
+        <PlayerPreview />
+      </StrictMode>,
+    )
+  })
+} else if (import.meta.env.DEV && params.has('auth-preview')) {
   import('./dev/AuthPreview').then(({ AuthPreview }) => {
     root.render(
       <StrictMode>

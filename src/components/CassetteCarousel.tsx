@@ -1,4 +1,5 @@
-import { memo, useCallback, useRef, useEffect, useState } from 'react'
+import { Component, Suspense, lazy, memo, useCallback, useRef, useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
 import { motion, useMotionValue, animate, AnimatePresence } from 'framer-motion'
 import type { AnimationPlaybackControls } from 'framer-motion'
 import { useMusicStore } from '../store/musicStore'
@@ -9,6 +10,21 @@ import type { Cassette } from '../types/music'
 import { CassetteTapeBody } from './CassetteTapeBody'
 import { BackgroundDebug } from './BackgroundDebug'
 import { GenreBackground } from './GenreBackground'
+import { carouselItems, setTapes3d, useTapes3d } from '../lib/tapes3d'
+
+// 3D genre tapes (lazy: three.js stays out of the main bundle). Until it has
+// drawn — or for good if WebGL / the chunk fails — the DOM tapes show.
+const CarouselTapes3D = lazy(() => import('./CarouselTapes3D'))
+
+class Tapes3dBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  componentDidCatch(err: unknown) {
+    console.warn('[CassetteCarousel] 3D tapes unavailable, using 2D:', err)
+    setTapes3d({ enabled: false })
+  }
+  render() { return this.state.failed ? null : this.props.children }
+}
 
 const BASE_CASSETTE_GAP = 100
 const BASE_CASSETTE_HEIGHT = 140
@@ -33,6 +49,7 @@ export function CassetteCarousel() {
   const setInsertSourceRect = usePlayerStore((s) => s.setInsertSourceRect)
 
   const [isInserting, setIsInserting] = useState(false)
+  const tapes3d = useTapes3d((s) => s.enabled)
   // y offset (px) that moves the selected cassette to 110px from viewport top.
   // Computed from cassette-item's natural layout position before animation starts.
   const liftYRef = useRef(0)
@@ -173,11 +190,17 @@ export function CassetteCarousel() {
       <GenreBackground isInserting={isInserting} />
       {!isInserted && <BackgroundDebug />}
 
+      <Tapes3dBoundary>
+        <Suspense fallback={null}>
+          <CarouselTapes3D onReady={() => setTapes3d({ enabled: true })} />
+        </Suspense>
+      </Tapes3dBoundary>
+
       <AnimatePresence>
         {!isInserted && (
           <motion.div
             key="carousel-wrapper"
-            className="carousel-wrapper"
+            className={`carousel-wrapper${tapes3d ? ' carousel-wrapper--3d' : ''}`}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0, transition: { duration: 0 } }}
@@ -232,6 +255,7 @@ export function CassetteCarousel() {
                   return (
                     <CassetteItem
                       key={`${section}-${cassette.id}`}
+                      itemKey={`${section}-${cassette.id}`}
                       cassette={cassette}
                       isSelected={i === virtualIndex}
                       isInserted={isMiddle && isInserted && currentCassette?.id === cassette.id}
@@ -286,6 +310,7 @@ function pick(seed: number, max: number) {
 }
 
 interface CassetteItemProps {
+  itemKey: string
   cassette: Cassette
   isSelected: boolean
   isInserted: boolean
@@ -296,7 +321,9 @@ interface CassetteItemProps {
   isInsertTarget: boolean
 }
 
-function CassetteItemBase({ cassette, isSelected, isInserted, width, isInserting, selectedCassetteId, liftY, isInsertTarget }: CassetteItemProps) {
+const LIFT_EASE = [0.895, 0.03, 0.685, 0.22] as const
+
+function CassetteItemBase({ itemKey, cassette, isSelected, isInserted, width, isInserting, selectedCassetteId, liftY, isInsertTarget }: CassetteItemProps) {
   const h = stableHash(cassette.id)
 
   // Independent per-cassette keyframe targets for x, y, rotate
@@ -310,46 +337,75 @@ function CassetteItemBase({ cassette, isSelected, isInserted, width, isInserting
 
   // This tape should fade+shrink if inserting a different cassette
   const isExiting = isInserting && cassette.id !== selectedCassetteId
+  const isLifting = isInserting && isSelected
+
+  // Explicit motion values (rather than declarative `animate` props) so the 3D
+  // carousel can read exactly what Framer is animating — see lib/tapes3d.
+  const y = useMotionValue(isSelected ? -12 : 0)
+  const scale = useMotionValue(isSelected ? 1.05 : 0.95)
+  const opacity = useMotionValue(1)
+  const rotateX = useMotionValue(0)
+  const levX = useMotionValue(x1)
+  const levY = useMotionValue(y1)
+  const rot = useMotionValue(r1)
+
+  // Selection / lift / exit (same targets + timings as before).
+  useEffect(() => {
+    const t = isExiting || isLifting
+      ? { duration: 0.4, ease: isLifting ? LIFT_EASE : ('easeInOut' as const) }
+      : SPRING
+    const c = [
+      animate(y, isLifting ? liftY : (isSelected ? -12 : 0), t),
+      animate(scale, isExiting ? 0.7 : (isSelected ? 1.05 : 0.95), t),
+      animate(opacity, isExiting ? 0 : 1, t),
+      animate(rotateX, isLifting ? 15 : 0, t),
+    ]
+    return () => c.forEach((a) => a.stop())
+  }, [isSelected, isExiting, isLifting, liftY, y, scale, opacity, rotateX])
+
+  // Levitation — independent slow drift per cassette; settles while inserting.
+  useEffect(() => {
+    if (isInserting) {
+      const t = { duration: 0.4, ease: 'easeInOut' as const }
+      const c = [animate(levX, 0, t), animate(levY, 0, t), animate(rot, 0, t)]
+      return () => c.forEach((a) => a.stop())
+    }
+    const loop = (d: number) => ({ duration: d, ease: 'easeInOut' as const, repeat: Infinity, repeatType: 'reverse' as const })
+    const c = [animate(levX, [x1, x2], loop(durX)), animate(levY, [y1, y2], loop(durY)), animate(rot, [r1, r2], loop(durR))]
+    return () => c.forEach((a) => a.stop())
+  }, [isInserting, x1, x2, y1, y2, r1, r2, durX, durY, durR, levX, levY, rot])
+
+  // Register with the 3D carousel.
+  const wrapperRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = wrapperRef.current
+    if (!el) return
+    carouselItems.set(itemKey, {
+      key: itemKey, cassette, wrapper: el, selected: isSelected, insertTarget: isInsertTarget,
+      mv: { y, scale, opacity, rotateX, levX, levY, rot },
+    })
+    return () => { carouselItems.delete(itemKey) }
+  // selected / insertTarget are refreshed by the effect below without re-registering
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [itemKey, cassette, y, scale, opacity, rotateX, levX, levY, rot])
+  useEffect(() => {
+    const handle = carouselItems.get(itemKey)
+    if (handle) { handle.selected = isSelected; handle.insertTarget = isInsertTarget }
+  }, [itemKey, isSelected, isInsertTarget])
 
   return (
     // data-insert-target marks this element for DOM measurement in handleInsert
-    <div className="cassette-item" style={{ width }} {...(isInsertTarget ? { 'data-insert-target': '' } : {})}>
+    <div ref={wrapperRef} className="cassette-item" style={{ width }} {...(isInsertTarget ? { 'data-insert-target': '' } : {})}>
       <AnimatePresence>
         {!isInserted && (
           <motion.div
             key={cassette.id}
             {...(isInsertTarget ? { 'data-flip-source': '' } : {})}
-            animate={{
-              y: isInserting && isSelected
-                ? liftY
-                : (isSelected ? -12 : 0),
-              scale: isExiting ? 0.7 : (isSelected ? 1.05 : 0.95),
-              opacity: isExiting ? 0 : 1,
-              rotateX: isInserting && isSelected ? 15 : 0,
-            }}
-            style={{ transformPerspective: 800 }}
+            style={{ y, scale, opacity, rotateX, transformPerspective: 800 }}
             exit={{ opacity: 0, transition: { duration: 0.3 } }}
-            transition={isExiting || (isInserting && isSelected)
-              ? { duration: 0.4, ease: isInserting && isSelected ? [0.895, 0.03, 0.685, 0.22] : 'easeInOut' }
-              : SPRING
-            }
           >
             {/* Levitation layer — independent slow drift per cassette */}
-            <motion.div
-              animate={isInserting
-                ? { x: 0, y: 0, rotate: 0 }
-                : { x: [x1, x2], y: [y1, y2], rotate: [r1, r2] }
-              }
-              transition={isInserting
-                ? { duration: 0.4, ease: 'easeInOut' }
-                : {
-                    x:      { duration: durX, ease: 'easeInOut', repeat: Infinity, repeatType: 'reverse' },
-                    y:      { duration: durY, ease: 'easeInOut', repeat: Infinity, repeatType: 'reverse' },
-                    rotate: { duration: durR, ease: 'easeInOut', repeat: Infinity, repeatType: 'reverse' },
-                  }
-              }
-              style={{ filter: 'drop-shadow(0 45px 60px rgba(0,0,0,0.55))' }}
-            >
+            <motion.div style={{ x: levX, y: levY, rotate: rot, filter: 'drop-shadow(0 45px 60px rgba(0,0,0,0.55))' }}>
               <div className="cassette-body cassette-body--new">
                 <CassetteTapeBody cassette={cassette} />
               </div>

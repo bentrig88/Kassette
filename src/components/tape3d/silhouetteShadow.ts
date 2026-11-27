@@ -12,10 +12,12 @@ import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js'
 export interface SilhouetteShadowOptions {
   facing: 'wall' | 'floor'
   layer: number
-  /** mm square covered by the silhouette camera (and the plane) */
+  /** mm covered by the silhouette camera (and the plane): width, and height if not square */
   span: number
+  spanY?: number
   /** blur σ in mm (CSS blur radius = 2σ) */
   sigma: number
+  /** render-target width in px (height follows the aspect) */
   res?: number
 }
 
@@ -45,12 +47,13 @@ function gaussianWeights(sigmaPx: number, taps: number) {
   return w.map((v) => v / sum)
 }
 
-export function makeSilhouetteShadow({ facing, layer, span, sigma, res = 128 }: SilhouetteShadowOptions) {
+export function makeSilhouetteShadow({ facing, layer, span, spanY = span, sigma, res = 128 }: SilhouetteShadowOptions) {
   const rtOpts = { depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }
-  const a = new THREE.WebGLRenderTarget(res, res, rtOpts)
-  const b = new THREE.WebGLRenderTarget(res, res, rtOpts)
-  const half = span / 2
-  const cam = new THREE.OrthographicCamera(-half, half, half, -half, 1, 1600)
+  const resY = Math.max(16, Math.round((res * spanY) / span))
+  const a = new THREE.WebGLRenderTarget(res, resY, rtOpts)
+  const b = new THREE.WebGLRenderTarget(res, resY, rtOpts)
+  const hx = span / 2, hy = spanY / 2
+  const cam = new THREE.OrthographicCamera(-hx, hx, hy, -hy, 1, 1600)
   if (facing === 'wall') {
     cam.position.set(0, 0, 800)
   } else {
@@ -75,7 +78,7 @@ export function makeSilhouetteShadow({ facing, layer, span, sigma, res = 128 }: 
     depthWrite: false,
   })
   const quad = new FullScreenQuad(blur)
-  const planeGeo = new THREE.PlaneGeometry(span, span)
+  const planeGeo = new THREE.PlaneGeometry(span, spanY)
   if (facing === 'floor') planeGeo.rotateX(-Math.PI / 2)
   const planeMat = new THREE.MeshBasicMaterial({
     color: '#000000', alphaMap: a.texture, transparent: true, opacity: 0, depthWrite: false, toneMapped: false,
@@ -100,7 +103,7 @@ export function makeSilhouetteShadow({ facing, layer, span, sigma, res = 128 }: 
     gl.setRenderTarget(b)
     quad.render(gl)
     blur.uniforms.tMap.value = b.texture
-    blur.uniforms.uStep.value.set(0, 1 / res)
+    blur.uniforms.uStep.value.set(0, 1 / resY)
     gl.setRenderTarget(a)
     quad.render(gl)
 

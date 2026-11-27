@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef } from 'react'
+import type { MutableRefObject } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import {
-  HALF_T, REEL_X, REEL_Y, SCREWS, TAPE_H, WINDOW,
+  HALF_T, REEL_X, REEL_Y, SCREWS, STICKER, TAPE_H, WINDOW,
   CORNER_R, TAPE_W, circle, extrude, labelRidgeShape, reelPlateauShape, roundedRect, shellShape, trapezoidShape,
 } from './shapes'
 import {
@@ -10,19 +11,27 @@ import {
 } from './textures'
 
 /**
- * Procedural compact cassette (mm units, front face at z = +6).
+ * Procedural compact cassette (mm units, faces at z = ±HALF_T).
  *
- * Built as two solid shell halves with through-holes: everything inside the
- * shell (hubs, tape packs) is only ever seen through those holes, so the
- * halves don't need to be hollow — the hidden parts simply intersect the
- * solid. Look (colour / optional albedo map) is a prop so the same model can
- * later dress all 8 genre tapes.
+ * One solid extruded shell with through-holes: everything inside (hubs, tape
+ * packs) is only ever seen through those holes, so the shell needn't be
+ * hollow. Geometry + common textures are built ONCE per page and shared by
+ * every tape (carousel, bay, loading screen, sign-in hero); each instance only
+ * clones the (cheap) materials, so it can carry its own look and fade.
  */
 export interface TapeLook {
   shellColor: string
   /** Optional albedo map for the shell (tiles every ~20 mm). */
   shellMap?: THREE.Texture | null
   roughness?: number
+  /**
+   * Genre artwork (a flattened body image on the shared 1115×700 template),
+   * projected onto both faces through the `uv1` channel — side B mirrored so it
+   * reads correctly from behind. Edges/hole walls use `shellColor`.
+   */
+  art?: THREE.Texture | null
+  /** Genre sticker (bars, "A", genre, track count) — a decal on side A. */
+  sticker?: THREE.Texture | null
 }
 
 interface Props {
@@ -30,14 +39,19 @@ interface Props {
   /**
    * 'loading' (default): live LCD label, side-B label, loading bar, wordmark,
    * screws. 'plain': a bare moulded shell like the sign-in photo's tape.
+   * 'genre': artwork faces + sticker + screws (no label rim / scale: the
+   * artwork carries its own).
    */
-  variant?: 'loading' | 'plain'
+  variant?: 'loading' | 'plain' | 'genre'
   /** 0–1. Drives the loading bar AND winds the tape from the right pack onto the left one. */
   progress?: number
   lcdTexture?: THREE.Texture | null
   logoUrl?: string | null
-  /** Linear tape speed in mm/s (0 = reels still). */
+  /** Linear tape speed in mm/s (0 = reels still). Read every frame from `speedRef` if given. */
   reelSpeed?: number
+  speedRef?: MutableRefObject<number>
+  /** 0–1 fade, read every frame (carousel exit). */
+  opacityRef?: MutableRefObject<number>
 }
 
 // LCD panel + wordmark + bar placement, measured off the 2D tape (495×330 px).
@@ -55,7 +69,7 @@ const PACK_MAX = 19.5
 const TAPE_WIDTH = 3.81
 // Linear tape speed (mm/s): ω = v / r, so the small pack spins faster — tuned
 // so a mid-sized pack turns ~90°/s like the 2D reels.
-const TAPE_SPEED = 22
+export const TAPE_SPEED = 22
 
 // Front-face detail heights (z of each part's base; parts sink 0.2 mm into the face).
 const FACE = HALF_T
@@ -89,101 +103,184 @@ function setCapOuter(g: THREE.BufferGeometry, r: number) {
   pos.needsUpdate = true
 }
 
-export function TapeModel({ look, variant = 'loading', progress = 0.5, lcdTexture = null, logoUrl = null, reelSpeed = TAPE_SPEED }: Props) {
-  const plain = variant === 'plain'
-  const res = useMemo(() => {
-    const grain = makeGrainTexture()
-    const packTex = makePackTexture()
-    const scaleTex = makeScaleTexture(SCALE.w, SCALE.h)
-    const backLabelTex = makeBackLabelTexture()
-    const headTex = makeHeadOpeningsTexture(HEAD_EDGE.w, HEAD_EDGE.h)
+/**
+ * Second UV set mapping a face's (x, y) onto the artwork (0–1 across the
+ * 100 × 63 body). Back-facing caps are mirrored so side B reads correctly from
+ * behind; side walls get whatever (their material has no artwork).
+ */
+function addArtUV(g: THREE.BufferGeometry) {
+  const pos = g.attributes.position as THREE.BufferAttribute
+  const nor = g.attributes.normal as THREE.BufferAttribute
+  const uv1 = new Float32Array(pos.count * 2)
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i)
+    uv1[i * 2] = nor.getZ(i) < -0.5 ? 0.5 - x / TAPE_W : 0.5 + x / TAPE_W
+    uv1[i * 2 + 1] = 0.5 + y / TAPE_H
+  }
+  g.setAttribute('uv1', new THREE.BufferAttribute(uv1, 2))
+  return g
+}
 
-    // One piece (two extruded halves met in a deep V-groove and read as two
-    // tapes stacked); the moulding seam is a hairline ring instead.
-    const shell = extrude(shellShape(), HALF_T * 2, 0.8)
-    const seamShape = roundedRect(new THREE.Shape(), 0, 0, TAPE_W + 0.06, TAPE_H + 0.06, CORNER_R + 0.03)
-    seamShape.holes.push(roundedRect(new THREE.Path(), 0, 0, TAPE_W - 2, TAPE_H - 2, CORNER_R))
-    const seam = extrude(seamShape, 0.14, 0)
-    seam.translate(0, 0, -0.07)
-    const ridge = extrude(labelRidgeShape(), 0.55, 0.2)
-    const plateau = extrude(reelPlateauShape(), 0.7, 0.28)
-    const trapezoid = extrude(trapezoidShape(), TRAP_RAISE + 0.2, 0.55)
+// ── Shared resources (built once, never disposed: a few hundred KB) ─────────
 
-    const hubShape = circle(0, 0, HUB_R, new THREE.Shape())
-    hubShape.holes.push(circle(0, 0, 4.4))
-    const hub = extrude(hubShape, HUB_H, 0.25)
-    hub.translate(0, 0, -HUB_H / 2)
-    const tooth = new THREE.BoxGeometry(1.05, 1.3, HUB_H - 0.4)
-    tooth.translate(0, 4.4 - 0.55, 0)
+function buildShared() {
+  const grain = makeGrainTexture()
+  const packTex = makePackTexture()
+  const scaleTex = makeScaleTexture(SCALE.w, SCALE.h)
+  const backLabelTex = makeBackLabelTexture()
+  const headTex = makeHeadOpeningsTexture(HEAD_EDGE.w, HEAD_EDGE.h)
 
-    const packSide = new THREE.CylinderGeometry(1, 1, TAPE_WIDTH, 96, 1, true)
-    packSide.rotateX(Math.PI / 2)
+  // One piece (two extruded halves met in a deep V-groove and read as two
+  // tapes stacked); the moulding seam is a hairline ring instead.
+  const shell = addArtUV(extrude(shellShape(), HALF_T * 2, 0.8))
+  const seamShape = roundedRect(new THREE.Shape(), 0, 0, TAPE_W + 0.06, TAPE_H + 0.06, CORNER_R + 0.03)
+  seamShape.holes.push(roundedRect(new THREE.Path(), 0, 0, TAPE_W - 2, TAPE_H - 2, CORNER_R))
+  const seam = extrude(seamShape, 0.14, 0)
+  seam.translate(0, 0, -0.07)
+  const ridge = extrude(labelRidgeShape(), 0.55, 0.2)
+  const plateau = addArtUV(extrude(reelPlateauShape(), 0.7, 0.28))
+  const trapezoid = addArtUV(extrude(trapezoidShape(), TRAP_RAISE + 0.2, 0.55))
 
-    const lcdBezel = extrude(roundedRect(new THREE.Shape(), LCD.cx, LCD.cy, LCD.w, LCD.h, 0.9), 0.5, 0.15)
-    const barTrack = extrude(roundedRect(new THREE.Shape(), BAR.cx, BAR.cy, BAR.w + 0.6, BAR.h + 0.6, 0.85), 0.2, 0.08)
-    // Fill: left edge at x = 0 so scale.x = progress grows it rightward.
-    const barFill = extrude(roundedRect(new THREE.Shape(), BAR.w / 2, 0, BAR.w, BAR.h, 0.55), 0.25, 0.1)
+  const hubShape = circle(0, 0, HUB_R, new THREE.Shape())
+  hubShape.holes.push(circle(0, 0, 4.4))
+  const hub = extrude(hubShape, HUB_H, 0.25)
+  hub.translate(0, 0, -HUB_H / 2)
+  const tooth = new THREE.BoxGeometry(1.05, 1.3, HUB_H - 0.4)
+  tooth.translate(0, 4.4 - 0.55, 0)
 
-    const screwHead = new THREE.SphereGeometry(1.55, 28, 8, 0, Math.PI * 2, 0, Math.PI / 2)
-    screwHead.rotateX(Math.PI / 2)
-    screwHead.scale(1, 1, 0.32)
-    const screwSlot = new THREE.BoxGeometry(2.1, 0.34, 0.32)
-    const screwWell = new THREE.TorusGeometry(1.62, 0.22, 6, 28)
+  const packSide = new THREE.CylinderGeometry(1, 1, TAPE_WIDTH, 96, 1, true)
+  packSide.rotateX(Math.PI / 2)
 
-    const shellMat = new THREE.MeshPhysicalMaterial({
-      color: look.shellColor,
-      map: look.shellMap ?? null,
-      roughness: look.roughness ?? 0.5,
-      clearcoat: 0.35,
-      clearcoatRoughness: 0.25,
-      bumpMap: grain,
-      bumpScale: 0.35,
-    })
-    // Parts inside the shell get little image-based light: the env map has no
-    // occlusion, so without this they'd glow as brightly as the open face.
-    const hubMat = new THREE.MeshStandardMaterial({ color: '#dedbd3', roughness: 0.55, envMapIntensity: 0.35 })
-    const packSideMat = new THREE.MeshStandardMaterial({ color: '#24170b', roughness: 0.45, metalness: 0.15, envMapIntensity: 0.4 })
-    const packCapMat = new THREE.MeshStandardMaterial({ map: packTex, roughness: 0.32, metalness: 0.2, envMapIntensity: 0.5 })
-    const screwMat = new THREE.MeshStandardMaterial({ color: '#8a8a90', metalness: 1, roughness: 0.38 })
-    const slotMat = new THREE.MeshStandardMaterial({ color: '#0b0b0c', roughness: 0.8 })
-    const seamMat = new THREE.MeshStandardMaterial({ color: '#2a0505', roughness: 0.75 })
-    const wellMat = new THREE.MeshStandardMaterial({ color: '#000', transparent: true, opacity: 0.35, roughness: 1 })
-    const glassMat = new THREE.MeshPhysicalMaterial({
+  const lcdBezel = extrude(roundedRect(new THREE.Shape(), LCD.cx, LCD.cy, LCD.w, LCD.h, 0.9), 0.5, 0.15)
+  const barTrack = extrude(roundedRect(new THREE.Shape(), BAR.cx, BAR.cy, BAR.w + 0.6, BAR.h + 0.6, 0.85), 0.2, 0.08)
+  // Fill: left edge at x = 0 so scale.x = progress grows it rightward.
+  const barFill = extrude(roundedRect(new THREE.Shape(), BAR.w / 2, 0, BAR.w, BAR.h, 0.55), 0.25, 0.1)
+
+  const screwHead = new THREE.SphereGeometry(1.55, 28, 8, 0, Math.PI * 2, 0, Math.PI / 2)
+  screwHead.rotateX(Math.PI / 2)
+  screwHead.scale(1, 1, 0.32)
+  const screwSlot = new THREE.BoxGeometry(2.1, 0.34, 0.32)
+  const screwWell = new THREE.TorusGeometry(1.62, 0.22, 6, 28)
+
+  const windowPlane = new THREE.PlaneGeometry(WINDOW.w, WINDOW.h)
+  const scalePlane = new THREE.PlaneGeometry(SCALE.w, SCALE.h)
+  const lcdPlane = new THREE.PlaneGeometry(LCD.w - 0.5, LCD.h - 0.5)
+  const logoPlane = new THREE.PlaneGeometry(LOGO.w, LOGO.h)
+  const headPlane = new THREE.PlaneGeometry(HEAD_EDGE.w, HEAD_EDGE.h)
+  const stickerPlane = new THREE.PlaneGeometry(STICKER.w, STICKER.h)
+
+  // Base materials, cloned per instance. Parts inside the shell get little
+  // image-based light: the env map has no occlusion, so without this they'd
+  // glow as brightly as the open face.
+  const base = {
+    hub: new THREE.MeshStandardMaterial({ color: '#dedbd3', roughness: 0.55, envMapIntensity: 0.35 }),
+    packSide: new THREE.MeshStandardMaterial({ color: '#24170b', roughness: 0.45, metalness: 0.15, envMapIntensity: 0.4 }),
+    packCap: new THREE.MeshStandardMaterial({ map: packTex, roughness: 0.32, metalness: 0.2, envMapIntensity: 0.5 }),
+    screw: new THREE.MeshStandardMaterial({ color: '#8a8a90', metalness: 1, roughness: 0.38 }),
+    slot: new THREE.MeshStandardMaterial({ color: '#0b0b0c', roughness: 0.8 }),
+    seam: new THREE.MeshStandardMaterial({ color: '#2a0505', roughness: 0.75 }),
+    well: new THREE.MeshStandardMaterial({ color: '#000', transparent: true, opacity: 0.35, roughness: 1 }),
+    glass: new THREE.MeshPhysicalMaterial({
       color: '#3a3030', transparent: true, opacity: 0.22, roughness: 0.04,
       clearcoat: 1, clearcoatRoughness: 0.03, depthWrite: false, side: THREE.DoubleSide,
-    })
-    const bezelMat = new THREE.MeshPhysicalMaterial({ color: '#1b1616', roughness: 0.5, clearcoat: 0.6 })
-    const lcdMat = new THREE.MeshPhysicalMaterial({
+    }),
+    bezel: new THREE.MeshPhysicalMaterial({ color: '#1b1616', roughness: 0.5, clearcoat: 0.6 }),
+    backLabel: new THREE.MeshPhysicalMaterial({
+      map: backLabelTex, emissiveMap: backLabelTex, emissive: '#ffffff', emissiveIntensity: 0.3,
+      roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08, transparent: true,
+    }),
+    head: new THREE.MeshStandardMaterial({
+      map: headTex, transparent: true, roughness: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
+    }),
+    scale: new THREE.MeshStandardMaterial({ map: scaleTex, transparent: true, roughness: 0.6, depthWrite: false }),
+    track: new THREE.MeshStandardMaterial({ color: '#5c0b0a', roughness: 0.55 }),
+    fill: new THREE.MeshStandardMaterial({ color: '#FFFDBC', emissive: '#FFFDBC', emissiveIntensity: 0.22, roughness: 0.4 }),
+  }
+
+  return {
+    grain,
+    geo: {
+      shell, seam, ridge, plateau, trapezoid, hub, tooth, packSide, lcdBezel, barTrack, barFill,
+      screwHead, screwSlot, screwWell, windowPlane, scalePlane, lcdPlane, logoPlane, headPlane, stickerPlane,
+    },
+    base,
+  }
+}
+let SHARED: ReturnType<typeof buildShared> | null = null
+const shared = () => (SHARED ??= buildShared())
+
+type Mats = ReturnType<typeof buildShared>['base'] & {
+  shell: THREE.MeshPhysicalMaterial
+  edge: THREE.MeshPhysicalMaterial
+  lcd: THREE.MeshPhysicalMaterial
+  sticker: THREE.MeshPhysicalMaterial
+}
+
+function shellMaterials(look: TapeLook, grain: THREE.Texture) {
+  const roughness = look.roughness ?? (look.art ? 0.42 : 0.5)
+  const edge = new THREE.MeshPhysicalMaterial({
+    color: look.shellColor, map: look.shellMap ?? null, roughness,
+    clearcoat: 0.35, clearcoatRoughness: 0.25, bumpMap: grain, bumpScale: 0.35,
+  })
+  if (!look.art) return { shell: edge, edge }
+  // Artwork faces: the print already carries the photo's lighting, so keep
+  // specular low — a strong key reflection would film dark shells grey.
+  const shell = new THREE.MeshPhysicalMaterial({
+    map: look.art, roughness: 0.5, specularIntensity: 0.45, clearcoat: 0.12, clearcoatRoughness: 0.35,
+    bumpMap: grain, bumpScale: 0.2,
+  })
+  return { shell, edge }
+}
+
+export function TapeModel({
+  look, variant = 'loading', progress = 0.5, lcdTexture = null, logoUrl = null,
+  reelSpeed = TAPE_SPEED, speedRef, opacityRef,
+}: Props) {
+  const plain = variant === 'plain'
+  const genre = variant === 'genre'
+  const { geo, base, grain } = shared()
+
+  // Per-instance materials (clones share shaders + textures).
+  const mats = useMemo<Mats>(() => {
+    const m = {} as Mats
+    for (const [k, v] of Object.entries(base)) (m as Record<string, THREE.Material>)[k] = v.clone()
+    Object.assign(m, shellMaterials(look, grain))
+    m.lcd = new THREE.MeshPhysicalMaterial({
       map: lcdTexture, emissiveMap: lcdTexture, emissive: '#ffffff', emissiveIntensity: 0.45,
       roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.06, transparent: true,
     })
-    const backLabelMat = new THREE.MeshPhysicalMaterial({
-      map: backLabelTex, emissiveMap: backLabelTex, emissive: '#ffffff', emissiveIntensity: 0.3,
-      roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08, transparent: true,
+    m.sticker = new THREE.MeshPhysicalMaterial({
+      map: look.sticker ?? null, roughness: 0.6, specularIntensity: 0.4, clearcoat: 0.1, clearcoatRoughness: 0.4,
+      transparent: true, polygonOffset: true, polygonOffsetFactor: -2,
     })
-    const headMat = new THREE.MeshStandardMaterial({
-      map: headTex, transparent: true, roughness: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
-    })
-    const scaleMat = new THREE.MeshStandardMaterial({ map: scaleTex, transparent: true, roughness: 0.6, depthWrite: false })
-    const trackMat = new THREE.MeshStandardMaterial({ color: '#5c0b0a', roughness: 0.55 })
-    const fillMat = new THREE.MeshStandardMaterial({ color: '#FFFDBC', emissive: '#FFFDBC', emissiveIntensity: 0.22, roughness: 0.4 })
-
-    return {
-      grain, packTex, scaleTex, backLabelTex, headTex, backLabelMat, headMat,
-      shell, seam, seamMat, ridge, plateau, trapezoid, hub, tooth, packSide, lcdBezel, barTrack, barFill,
-      screwHead, screwSlot, screwWell,
-      shellMat, hubMat, packSideMat, packCapMat, screwMat, slotMat, wellMat, glassMat, bezelMat, lcdMat,
-      scaleMat, trackMat, fillMat,
-    }
-    // Look changes are applied in place below; lcdTexture is stable per mount.
+    return m
+    // Look / LCD changes are applied in place below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+  // Materials remember whether they were transparent to begin with, for fading.
+  const baseTransparent = useMemo(() => new Map(Object.values(mats).map((m) => [m, m.transparent])), [mats])
+
+  // Apply look changes without rebuilding (e.g. the art / sticker arriving, or a
+  // genre's sampled edge colour).
+  useEffect(() => {
+    const next = shellMaterials(look, grain)
+    mats.edge.copy(next.edge)
+    if (look.art) mats.shell.copy(next.shell)
+    else mats.shell.copy(next.edge)
+    mats.sticker.map = look.sticker ?? null
+    mats.sticker.needsUpdate = true
+    mats.shell.needsUpdate = true
+    mats.edge.needsUpdate = true
+    next.shell.dispose(); if (next.edge !== next.shell) next.edge.dispose()
+  }, [look, mats, grain])
+  useEffect(() => () => Object.values(mats).forEach((m) => m.dispose()), [mats])
 
   // Per-reel cap geometries (their outer radius is rewritten as tape winds).
   const caps = useMemo(() => [0, 1].map(() => ({
     front: makePackCap(TAPE_WIDTH / 2, false),
     back: makePackCap(-TAPE_WIDTH / 2, true),
   })), [])
+  useEffect(() => () => caps.forEach((c) => { c.front.dispose(); c.back.dispose() }), [caps])
 
   const logo = useMemo(() => {
     if (!logoUrl) return null
@@ -192,20 +289,6 @@ export function TapeModel({ look, variant = 'loading', progress = 0.5, lcdTextur
     mat.map = tex
     return { tex, mat }
   }, [logoUrl])
-
-  // Apply look changes without rebuilding.
-  useEffect(() => {
-    res.shellMat.color.set(look.shellColor)
-    res.shellMat.map = look.shellMap ?? null
-    res.shellMat.roughness = look.roughness ?? 0.5
-    res.shellMat.needsUpdate = true
-  }, [look.shellColor, look.shellMap, look.roughness, res])
-
-  // GPU cleanup on unmount (separate effects so one changing dep can't dispose the rest).
-  useEffect(() => () => {
-    Object.values(res).forEach((v) => (v as { dispose?: () => void }).dispose?.())
-  }, [res])
-  useEffect(() => () => caps.forEach((c) => { c.front.dispose(); c.back.dispose() }), [caps])
   useEffect(() => () => { logo?.tex.dispose(); logo?.mat.dispose() }, [logo])
 
   // Everything casts + receives the key light's shadow (recesses, hubs inside
@@ -215,7 +298,7 @@ export function TapeModel({ look, variant = 'loading', progress = 0.5, lcdTextur
     root.current?.traverse((o) => {
       const m = o as THREE.Mesh
       if (!m.isMesh) return
-      const mat = m.material as THREE.Material
+      const mat = (Array.isArray(m.material) ? m.material[0] : m.material) as THREE.Material
       m.receiveShadow = true
       m.castShadow = mat.depthWrite !== false && !mat.transparent
     })
@@ -226,7 +309,7 @@ export function TapeModel({ look, variant = 'loading', progress = 0.5, lcdTextur
   const leftPack = useRef<THREE.Mesh>(null)
   const rightPack = useRef<THREE.Mesh>(null)
   const fill = useRef<THREE.Mesh>(null)
-  const anim = useRef({ p: progress, rl: 0, rr: 0, lastL: -1, lastR: -1 })
+  const anim = useRef({ p: progress, rl: 0, rr: 0, lastL: -1, lastR: -1, opacity: 1 })
   const target = useRef(progress)
   useEffect(() => { target.current = progress }, [progress])
   const speed = useRef(reelSpeed)
@@ -244,8 +327,9 @@ export function TapeModel({ look, variant = 'loading', progress = 0.5, lcdTextur
       fill.current.visible = p > 0.004
     }
     // Clockwise (like the 2D reels): tape winds onto the LEFT pack.
-    a.rl -= (speed.current / rl) * dt
-    a.rr -= (speed.current / rr) * dt
+    const v = speedRef ? speedRef.current : speed.current
+    a.rl -= (v / rl) * dt
+    a.rr -= (v / rr) * dt
     if (leftReel.current) leftReel.current.rotation.z = a.rl
     if (rightReel.current) rightReel.current.rotation.z = a.rr
     if (leftPack.current && Math.abs(rl - a.lastL) > 0.005) {
@@ -258,76 +342,89 @@ export function TapeModel({ look, variant = 'loading', progress = 0.5, lcdTextur
       setCapOuter(caps[1].front, rr); setCapOuter(caps[1].back, rr)
       a.lastR = rr
     }
+
+    // Fade (carousel exit): every material at once, transparent only while < 1.
+    const o = opacityRef ? THREE.MathUtils.clamp(opacityRef.current, 0, 1) : 1
+    if (o !== a.opacity) {
+      for (const [m, wasTransparent] of baseTransparent) {
+        const t = wasTransparent || o < 0.999
+        if (m.transparent !== t) { m.transparent = t; m.needsUpdate = true }
+        m.opacity = (m.userData.baseOpacity ??= m.opacity) * o
+      }
+      if (root.current) root.current.visible = o > 0.002
+      a.opacity = o
+    }
   })
 
   const reel = (side: 0 | 1) => (
     <group position={[side === 0 ? -REEL_X : REEL_X, REEL_Y, 0]}>
       <group ref={side === 0 ? leftReel : rightReel}>
-        <mesh geometry={res.hub} material={res.hubMat} />
+        <mesh geometry={geo.hub} material={mats.hub} />
         {[0, 1, 2, 3, 4, 5].map((k) => (
-          <mesh key={k} geometry={res.tooth} material={res.hubMat} rotation={[0, 0, (k * Math.PI) / 3]} />
+          <mesh key={k} geometry={geo.tooth} material={mats.hub} rotation={[0, 0, (k * Math.PI) / 3]} />
         ))}
-        <mesh ref={side === 0 ? leftPack : rightPack} geometry={res.packSide} material={res.packSideMat} />
-        <mesh geometry={caps[side].front} material={res.packCapMat} />
-        <mesh geometry={caps[side].back} material={res.packCapMat} />
+        <mesh ref={side === 0 ? leftPack : rightPack} geometry={geo.packSide} material={mats.packSide} />
+        <mesh geometry={caps[side].front} material={mats.packCap} />
+        <mesh geometry={caps[side].back} material={mats.packCap} />
       </group>
     </group>
   )
+
+  const faceMats = [mats.shell, mats.edge] // ExtrudeGeometry groups: 0 = caps, 1 = side walls
 
   // One face's mouldings. Side B is the same layout turned 180° about Y (so it
   // reads correctly from behind), with a printed label instead of the LCD/bar.
   const face = (side: 'A' | 'B') => (
     <group rotation={[0, side === 'B' ? Math.PI : 0, 0]}>
-      <mesh geometry={res.ridge} material={res.shellMat} position={[0, 0, FACE - 0.2]} />
-      <mesh geometry={res.plateau} material={res.shellMat} position={[0, 0, PLATEAU_TOP - 0.7]} />
-      <mesh geometry={res.trapezoid} material={res.shellMat} position={[0, 0, FACE - 0.2]} />
+      {!genre && <mesh geometry={geo.ridge} material={mats.shell} position={[0, 0, FACE - 0.2]} />}
+      <mesh geometry={geo.plateau} material={faceMats} position={[0, 0, PLATEAU_TOP - 0.7]} />
+      <mesh geometry={geo.trapezoid} material={faceMats} position={[0, 0, FACE - 0.2]} />
 
       {!plain && SCREWS.map(([x, y], i) => (
         <group key={i} position={[x, y, FACE]} rotation={[0, 0, 0.35 + i * 0.9 + (side === 'B' ? 0.6 : 0)]}>
-          <mesh geometry={res.screwWell} material={res.wellMat} position={[0, 0, 0.02]} />
-          <mesh geometry={res.screwHead} material={res.screwMat} />
-          <mesh geometry={res.screwSlot} material={res.slotMat} position={[0, 0, 0.36]} />
-          <mesh geometry={res.screwSlot} material={res.slotMat} position={[0, 0, 0.36]} rotation={[0, 0, Math.PI / 2]} />
+          <mesh geometry={geo.screwWell} material={mats.well} position={[0, 0, 0.02]} />
+          <mesh geometry={geo.screwHead} material={mats.screw} />
+          <mesh geometry={geo.screwSlot} material={mats.slot} position={[0, 0, 0.36]} />
+          <mesh geometry={geo.screwSlot} material={mats.slot} position={[0, 0, 0.36]} rotation={[0, 0, Math.PI / 2]} />
         </group>
       ))}
 
-      {/* Footage scale under the window */}
-      <mesh material={res.scaleMat} position={[SCALE.cx, SCALE.cy, PLATEAU_TOP + 0.01]}>
-        <planeGeometry args={[SCALE.w, SCALE.h]} />
-      </mesh>
+      {/* Footage scale under the window (the genre artwork prints its own) */}
+      {!genre && <mesh geometry={geo.scalePlane} material={mats.scale} position={[SCALE.cx, SCALE.cy, PLATEAU_TOP + 0.01]} />}
 
       {/* Label panel: live LCD on side A, printed "SIDE B" label on the back */}
-      {!plain && (
+      {!plain && !genre && (
         <>
-          <mesh geometry={res.lcdBezel} material={res.bezelMat} position={[0, 0, FACE - 0.1]} />
-          <mesh material={side === 'A' && lcdTexture ? res.lcdMat : res.backLabelMat} position={[LCD.cx, LCD.cy, FACE + 0.41]}>
-            <planeGeometry args={[LCD.w - 0.5, LCD.h - 0.5]} />
-          </mesh>
+          <mesh geometry={geo.lcdBezel} material={mats.bezel} position={[0, 0, FACE - 0.1]} />
+          <mesh geometry={geo.lcdPlane} material={side === 'A' && lcdTexture ? mats.lcd : mats.backLabel} position={[LCD.cx, LCD.cy, FACE + 0.41]} />
         </>
       )}
 
-      {/* Wordmark (pad-printed) */}
-      {logo && (
-        <mesh material={logo.mat} position={[LOGO.cx, LOGO.cy, FACE + 0.02]}>
-          <planeGeometry args={[LOGO.w, LOGO.h]} />
-        </mesh>
+      {/* Genre sticker, side A */}
+      {genre && side === 'A' && look.sticker && (
+        <mesh geometry={geo.stickerPlane} material={mats.sticker} position={[STICKER.cx, STICKER.cy, FACE + 0.03]} />
       )}
 
+      {/* Wordmark (pad-printed) */}
+      {logo && <mesh geometry={geo.logoPlane} material={logo.mat} position={[LOGO.cx, LOGO.cy, FACE + 0.02]} />}
+
       {/* Loading bar on the head-area trapezoid (side A only) */}
-      {side === 'A' && !plain && (
+      {side === 'A' && !plain && !genre && (
         <>
-          <mesh geometry={res.barTrack} material={res.trackMat} position={[0, 0, TRAP_TOP - 0.05]} />
-          <mesh ref={fill} geometry={res.barFill} material={res.fillMat} position={[BAR.cx - BAR.w / 2, BAR.cy, TRAP_TOP + 0.05]} />
+          <mesh geometry={geo.barTrack} material={mats.track} position={[0, 0, TRAP_TOP - 0.05]} />
+          <mesh ref={fill} geometry={geo.barFill} material={mats.fill} position={[BAR.cx - BAR.w / 2, BAR.cy, TRAP_TOP + 0.05]} />
         </>
       )}
     </group>
   )
 
   return (
-    <group ref={root}>
+    // dispose={null}: geometry / textures are shared across every tape — don't
+    // let R3F dispose them when one tape unmounts.
+    <group ref={root} dispose={null}>
       {/* Shell: one solid piece + hairline moulding seam around the sides */}
-      <mesh geometry={res.shell} material={res.shellMat} position={[0, 0, -HALF_T]} />
-      <mesh geometry={res.seam} material={res.seamMat} />
+      <mesh geometry={geo.shell} material={faceMats} position={[0, 0, -HALF_T]} />
+      <mesh geometry={geo.seam} material={mats.seam} />
 
       {face('A')}
       {face('B')}
@@ -337,17 +434,11 @@ export function TapeModel({ look, variant = 'loading', progress = 0.5, lcdTextur
       {reel(1)}
 
       {/* Window glazing, front and back */}
-      <mesh material={res.glassMat} position={[WINDOW.cx, WINDOW.cy, FACE - 0.4]} renderOrder={2}>
-        <planeGeometry args={[WINDOW.w, WINDOW.h]} />
-      </mesh>
-      <mesh material={res.glassMat} position={[WINDOW.cx, WINDOW.cy, -FACE + 0.4]} rotation={[0, Math.PI, 0]} renderOrder={1}>
-        <planeGeometry args={[WINDOW.w, WINDOW.h]} />
-      </mesh>
+      <mesh geometry={geo.windowPlane} material={mats.glass} position={[WINDOW.cx, WINDOW.cy, FACE - 0.4]} renderOrder={2} />
+      <mesh geometry={geo.windowPlane} material={mats.glass} position={[WINDOW.cx, WINDOW.cy, -FACE + 0.4]} rotation={[0, Math.PI, 0]} renderOrder={1} />
 
       {/* Bottom edge: head + pinch-roller openings with the tape across them */}
-      <mesh material={res.headMat} position={[0, -TAPE_H / 2 - 0.03, 0]} rotation={[Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[HEAD_EDGE.w, HEAD_EDGE.h]} />
-      </mesh>
+      <mesh geometry={geo.headPlane} material={mats.head} position={[0, -TAPE_H / 2 - 0.03, 0]} rotation={[Math.PI / 2, 0, 0]} />
     </group>
   )
 }
