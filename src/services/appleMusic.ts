@@ -381,7 +381,11 @@ export interface FilterOrder {
  *    |target − track percentile| over the set sliders. Before, the whole tape
  *    was closest-first, so it played as a gradient (90, 88, 86…) that drifted
  *    toward the OPPOSITE of the target once the matches ran out.
- * 3. Then unanalyzed tracks, in pool order.
+ *    Tracks without features (not analyzed yet, or no preview) are never in
+ *    the band; they sit among the rest at their EXPECTED distance — the
+ *    average distance of a random track, (t² + (100 − t)²) / 200 per set
+ *    slider — so a known poor match never outranks a track that simply hasn't
+ *    been analyzed yet (they used to go last, behind every analyzed track).
  *
  * A track whose BPM can't be trusted gets a Pace penalty (pacePenalty): a
  * free-tempo track (no steady beat in its preview) or a (legacy, multifeature)
@@ -403,10 +407,11 @@ export function orderByFilters(
   // Per analyzed track: summed distance, and the WORST single-slider distance
   // (band membership needs every set slider within the band).
   const analyzed: { t: Track; d: number; worst: number; i: number }[] = []
-  const unanalyzed: Track[] = []
+  const unknown: { t: Track; d: number; i: number }[] = []
+  const expected = expectedDistance(targets)
   tracks.forEach((t, i) => {
     const f = featuresMap.get(t.id)
-    if (!f || f.unanalyzable) { unanalyzed.push(t); return }
+    if (!f || f.unanalyzable) { unknown.push({ t, d: expected, i }); return }
     const n = norm.normalize(f)
     let d = 0
     let worst = 0
@@ -421,11 +426,21 @@ export function orderByFilters(
   while (band < MAX_BAND && analyzed.filter((a) => a.worst <= band).length < MIN_BAND_TRACKS) band += BAND_STEP
 
   const inBand = analyzed.filter((a) => a.worst <= band).map((a) => a.t) // pool order
-  const rest = analyzed.filter((a) => a.worst > band).sort((a, b) => a.d - b.d || a.i - b.i).map((a) => a.t)
+  const rest = [...analyzed.filter((a) => a.worst > band), ...unknown].sort((a, b) => a.d - b.d || a.i - b.i).map((a) => a.t)
 
   const bandPart = spaceArtists(inBand)
   const restPart = spaceArtists(rest, bandPart.length ? artistKey(bandPart[bandPart.length - 1]) : null)
-  return { tracks: [...bandPart, ...restPart, ...unanalyzed], band }
+  return { tracks: [...bandPart, ...restPart], band }
+}
+
+/**
+ * Expected summed distance of a track whose values are unknown — a uniform
+ * random position: E|t − U| = (t² + (100 − t)²) / 200 per set slider.
+ */
+export function expectedDistance(targets: FilterTargets): number {
+  let e = 0
+  for (const t of [targets.tempo, targets.energy, targets.mood]) if (t !== null) e += (t * t + (100 - t) * (100 - t)) / 200
+  return e
 }
 
 /** orderByFilters' track order only. */
@@ -450,6 +465,8 @@ export interface QueueRebuildInput {
   subgenres: string[]
   /** Orders the upcoming candidates (the slider sort). */
   sort: (candidates: Track[]) => Track[]
+  /** Keep NOW even before the first Play (live re-sorts as analyses arrive). */
+  keepNow?: boolean
 }
 
 /**
@@ -467,8 +484,8 @@ export interface QueueRebuildInput {
  * by a re-sync jump) go back into the candidates.
  */
 export function rebuildQueue(input: QueueRebuildInput): { queue: Track[]; currentTrackIndex: number; rebuiltNow: boolean } {
-  const { queuedTracks, currentTrackIndex, playedIds, playbackState, pool, subgenres, sort } = input
-  const rebuiltNow = playbackState === 'stopped' && playedIds.size === 0
+  const { queuedTracks, currentTrackIndex, playedIds, playbackState, pool, subgenres, sort, keepNow } = input
+  const rebuiltNow = !keepNow && playbackState === 'stopped' && playedIds.size === 0
   const current = rebuiltNow ? undefined : queuedTracks[currentTrackIndex]
   const history = rebuiltNow
     ? []

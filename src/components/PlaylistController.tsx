@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { usePlayerStore } from '../store/playerStore'
 import { orderByFilters, rebuildQueue, hasFilters } from '../services/appleMusic'
 import type { FilterTargets } from '../services/appleMusic'
@@ -6,6 +6,26 @@ import { getTapeNormalizer, isFreeTempo } from '../services/featureNormalize'
 import { SubgenreSelect } from './SubgenreSelect'
 
 const NO_MARKERS: FilterTargets = { tempo: null, energy: null, mood: null }
+
+// Live re-sort: at most once per this many ms while analyses stream in.
+const LIVE_RESORT_MS = 1000
+
+/**
+ * What's known about a tape's tracks, as "analyzed:tombstoned" counts — it
+ * changes whenever a track of this tape gains an analysis or a tombstone
+ * (including a retried tombstone that turned into an analysis).
+ */
+function knownSignature(tracks: readonly { id: string }[], featuresMap: ReadonlyMap<string, { unanalyzable?: true }>): string {
+  let analyzed = 0
+  let tombstoned = 0
+  for (const t of tracks) {
+    const f = featuresMap.get(t.id)
+    if (!f) continue
+    if (f.unanalyzable) tombstoned++
+    else analyzed++
+  }
+  return `${analyzed}:${tombstoned}`
+}
 
 interface SliderProps {
   label: string
@@ -118,7 +138,7 @@ export function PlaylistController() {
   // filtered queue) lets clearing a filter restore everything.
   // Reads store state via getState() so the callback is stable; it only runs
   // from event handlers and effects, never during render.
-  const applyAll = useCallback((targets: FilterTargets, subs: string[]) => {
+  const applyAll = useCallback((targets: FilterTargets, subs: string[], opts: { keepNow?: boolean } = {}) => {
     const s = usePlayerStore.getState()
     if (!s.isInserted) return
 
@@ -142,6 +162,7 @@ export function PlaylistController() {
       playbackState: s.playbackState,
       pool,
       subgenres: subs,
+      keepNow: opts.keepNow,
       sort: (candidates) => {
         const order = orderByFilters(candidates, s.featuresMap, targets, norm)
         usedBand = order.band
@@ -149,6 +170,9 @@ export function PlaylistController() {
       },
     })
     s.setMatchBand(usedBand)
+    // Same order as before (e.g. a live re-sort that changed nothing): leave
+    // the queue alone, so MusicKit's window isn't flagged stale for nothing.
+    if (idx === s.currentTrackIndex && queue.length === s.queuedTracks.length && queue.every((t, i) => t.id === s.queuedTracks[i].id)) return
     s.setQueuedTracks(queue)
     // Rebuilt: re-point to the new first track (the next Play re-syncs
     // MusicKit via playQueueFrom). Kept: the history may have shrunk (unheard
@@ -168,6 +192,36 @@ export function PlaylistController() {
     const { filters: targets } = usePlayerStore.getState()
     if (hasFilters(targets)) applyAll(targets, [])
   }, [baseQueue, applyAll])
+
+  // Live re-sort: while a target is set, re-order the upcoming tracks as new
+  // analyses for THIS tape arrive. A drag right after the sliders unlock used
+  // to leave the queue sorted by the first ~5 analyses forever. Throttled (at
+  // most one re-sort per LIVE_RESORT_MS while analyses stream in — a debounce
+  // would starve until analysis finished); the timer reads the latest state.
+  // NOW is kept (keepNow), so the display doesn't jump under the user;
+  // mid-play changes reach MusicKit at the next track boundary (queueDirty).
+  const subgenresRef = useRef(subgenres)
+  useEffect(() => { subgenresRef.current = subgenres }, [subgenres])
+  const pendingRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const appliedRef = useRef({ tape: '', known: '' })
+  useEffect(() => () => { if (pendingRef.current) clearTimeout(pendingRef.current) }, [])
+  useEffect(() => {
+    if (!isInserted || !currentCassette) return
+    const tapeId = currentCassette.id
+    const known = knownSignature(currentCassette.tracks, featuresMap)
+    if (appliedRef.current.tape !== tapeId) {
+      appliedRef.current = { tape: tapeId, known } // the insert itself is ordered by the baseQueue effect
+      return
+    }
+    if (appliedRef.current.known === known || pendingRef.current) return
+    pendingRef.current = setTimeout(() => {
+      pendingRef.current = null
+      const s = usePlayerStore.getState()
+      if (!s.isInserted || s.currentCassette?.id !== tapeId) return
+      appliedRef.current = { tape: tapeId, known: knownSignature(s.currentCassette.tracks, s.featuresMap) }
+      if (hasFilters(s.filters)) applyAll(s.filters, subgenresRef.current, { keepNow: true })
+    }, LIVE_RESORT_MS)
+  }, [featuresMap, isInserted, currentCassette, applyAll])
 
   function setTarget(which: keyof FilterTargets, v: number | null) {
     setFilter(which, v)
