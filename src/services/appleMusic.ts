@@ -1,6 +1,6 @@
 import { GENRES, GENRE_KEYWORDS, GENRE_COLORS } from '../types/music'
 import type { Genre, Cassette, Track, PlaybackState } from '../types/music'
-import { getNormalizer } from './featureNormalize'
+import { getNormalizer, isFreeTempo } from './featureNormalize'
 import type { UnanalyzableReason } from './featureCache'
 import { mapPool } from '../lib/mapPool'
 import { usePlayerStore } from '../store/playerStore'
@@ -309,13 +309,40 @@ export interface TouchedFilters {
  * prefers mid-fast tracks over the very fastest), unlike the old directional-
  * weight scheme where 55 and 100 produced the same order.
  *
- * Pace distances use a percentile shrunk toward 50 when the BPM detection
- * confidence is low, pushing shaky detections (rubato/ambient) away from
- * extreme targets. Display (LCD BPM, slider snap) is unaffected.
+ * A track whose BPM can't be trusted gets a Pace penalty (pacePenalty): a
+ * free-tempo track (no steady beat in its preview) or a (legacy, multifeature)
+ * BPM confidence in Essentia's "low" band. Rubato/ambient detections then
+ * never rank as a good match for ANY Pace target. This replaced a shrink toward 50, which made
+ * shaky tracks look ideal for mid targets and kept confident multifeature
+ * tracks from ever reaching the extremes (degara records, with no confidence,
+ * then filled 98% of the top 20 at Pace 100). Records without a confidence
+ * (degara) and normal-confidence ones are scored as-is. Display (LCD BPM,
+ * slider snap) is unaffected.
  *
  * With no touched sliders the pool order is preserved verbatim; otherwise
  * unanalyzed tracks go to the end in their original (shuffled) order.
  */
+// RhythmExtractor2013 confidence below 1.5 (of 5.32) is "low" per Essentia's
+// docs; rescaled to 0–1 that's 0.28. Below it, the Pace penalty ramps up to
+// LOW_CONFIDENCE_PENALTY percentile points at confidence 0.
+const LOW_CONFIDENCE = 1.5 / 5.32
+const LOW_CONFIDENCE_PENALTY = 20
+
+/** Extra Pace distance for a low-confidence BPM; 0 for confident or confidence-less (degara) records. */
+export function lowConfidencePenalty(conf: number | undefined): number {
+  if (conf === undefined || conf >= LOW_CONFIDENCE) return 0
+  return LOW_CONFIDENCE_PENALTY * (1 - conf / LOW_CONFIDENCE)
+}
+
+/**
+ * Extra Pace distance for a BPM that can't be trusted: the full penalty for a
+ * free-tempo track (no steady beat — see isFreeTempo), the ramp for a legacy
+ * low-confidence one, 0 otherwise. Never a good match for any Pace target.
+ */
+export function pacePenalty(f: import('../services/featureCache').TrackFeatures): number {
+  return isFreeTempo(f) ? LOW_CONFIDENCE_PENALTY : lowConfidencePenalty(f.bpmConfidence)
+}
+
 export function sortTracksByFilters(
   tracks: Track[],
   featuresMap: Map<string, import('../services/featureCache').TrackFeatures>,
@@ -342,10 +369,8 @@ export function sortTracksByFilters(
   for (const t of analyzed) {
     const f = featuresMap.get(t.id)!
     const n = norm.normalize(f)
-    const conf = 0.4 + 0.6 * (f.bpmConfidence ?? 1)
-    const effPace = 50 + (n.pace - 50) * conf
     let d = 0
-    if (touched.tempo) d += Math.abs(tempo - effPace)
+    if (touched.tempo) d += Math.abs(tempo - n.pace) + pacePenalty(f)
     if (touched.energy) d += Math.abs(energy - n.energy)
     if (touched.mood) d += Math.abs(mood - n.mood)
     score.set(t.id, d)

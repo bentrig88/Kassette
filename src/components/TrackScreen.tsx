@@ -6,9 +6,14 @@ export interface ScreenTrack {
   artistName: string
 }
 export interface ScreenMeta {
-  bpm: number
+  /** null = free tempo (no steady beat): shown as "-- BPM", the LCD's no-reading mark */
+  bpm: number | null
   nrg: number
   mood: number
+}
+
+export function formatBpm(bpm: number | null): string {
+  return bpm === null ? '-- BPM' : `${bpm} BPM`
 }
 
 export function formatTime(sec: number) {
@@ -53,7 +58,7 @@ export function TrackScreen({ now, nowTime, nowDuration, nowProgress, nowMeta, n
           )}
           {nextMeta ? (
             <div className="np-screen-meta np-screen-meta--dim">
-              <span>{nextMeta.bpm} BPM</span>
+              <span>{formatBpm(nextMeta.bpm)}</span>
               <img src={imgLine14} alt="" className="np-meta-sep" />
               <span>NRG {nextMeta.nrg}</span>
               <img src={imgLine14} alt="" className="np-meta-sep" />
@@ -87,7 +92,7 @@ export function TrackScreen({ now, nowTime, nowDuration, nowProgress, nowMeta, n
           )}
           {nowMeta ? (
             <div className="np-screen-meta">
-              <span>{nowMeta.bpm} BPM</span>
+              <span>{formatBpm(nowMeta.bpm)}</span>
               <img src={imgLine14} alt="" className="np-meta-sep" />
               <span>NRG {nowMeta.nrg}</span>
               <img src={imgLine14} alt="" className="np-meta-sep" />

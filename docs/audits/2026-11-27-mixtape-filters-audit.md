@@ -2,7 +2,7 @@
 
 Read-only audit of the whole Mixtape Filters pipeline: feature extraction, caching, normalization, sorting/filtering, the sliders, and analysis scheduling. Every finding has a file:line reference, the evidence behind it, a proposed change, and what the change costs (in particular whether it needs a feature-cache version bump, which means re-analysing the whole library). **No product code was changed by the audit itself.**
 
-**Status (2026-11-27):** Batch 1 (B1–B6) is built on branch `mixtape-batch1`, one commit per item, pending a live Apple Music check. The CLAUDE.md corrections listed under B6 are applied on the same branch. Batches 2–4 are open. File:line references below are to `main` before Batch 1.
+**Status (2026-11-27):** Batch 1 (B1–B6, with the CLAUDE.md corrections) is merged into `main` (d4f761b). Batch 2 (A1, A2, A4, A5 and L3 part 1) is built on branch `mixtape-batch2`, one commit per item, pending a live listening check. Batches 3–4 are open. File:line references below are to `main` before Batch 1.
 
 **How the evidence was gathered**
 - **71 public 30 s Apple preview clips** (the same `audio-ssl.itunes.apple.com` AAC previews the app analyses), fetched through the public iTunes Search API, 8–12 per genre. Each was decoded to 44.1 kHz mono with the same `(L+R)/2` downmix Web Audio uses, then run through the app's **real `analyzePCM`** (`src/services/audioAnalysis.ts`, bundled for Node with esbuild, essentia.js 0.1.3), with both `multifeature` and `degara`.

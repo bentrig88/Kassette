@@ -67,7 +67,10 @@ export function usePreviewAnalysis(tracks: Track[]) {
           if (!res.ok) return
           const arrayBuffer = await res.arrayBuffer()
           const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer)
-          const features = await analyzeAudioBuffer(track.id, audioBuffer)
+          // degara, like the background pass: multifeature measured no more
+          // accurate at ~3× the cost, and one method keeps BPMs consistent (the
+          // two disagreed by an octave on ~10% of clips).
+          const features = await analyzeAudioBuffer(track.id, audioBuffer, 'degara')
           await setFeatures(features)
           addFeatures(features)
         } catch {/* skip on CORS or decode error */}

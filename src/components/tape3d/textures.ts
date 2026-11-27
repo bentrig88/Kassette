@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { ScreenMeta, ScreenTrack } from '../TrackScreen'
-import { formatTime } from '../TrackScreen'
+import { formatBpm, formatTime } from '../TrackScreen'
 
 /** Procedural canvas textures for the 3D tape. No image downloads. */
 
@@ -206,7 +206,7 @@ export function drawLcd(ctx: CanvasRenderingContext2D, d: LcdData) {
   function meta(x: number, m: ScreenMeta, dim: boolean) {
     ctx.font = `400 8px ${FONT}`
     setSpacing(ctx, 0.3)
-    const parts = [`${m.bpm} BPM`, `NRG ${m.nrg}`, `MOOD ${m.mood}`]
+    const parts = [formatBpm(m.bpm), `NRG ${m.nrg}`, `MOOD ${m.mood}`]
     const sep = 6
     const widths = parts.map((p) => ctx.measureText(p).width)
     const inner = widths.reduce((a, b) => a + b, 0) + sep * (parts.length - 1)

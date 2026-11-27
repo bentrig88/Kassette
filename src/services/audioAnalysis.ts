@@ -45,16 +45,17 @@ export type RhythmMethod = 'multifeature' | 'degara'
 /**
  * Analyzes raw mono 44.1 kHz PCM and returns raw BPM / energy / mood measurements.
  *
- * `method` picks the RhythmExtractor2013 flavor: 'multifeature' (most accurate,
- * ~2s/clip, returns a confidence) for the active cassette; 'degara' (~4-5x
- * faster, NO confidence — the field is omitted) for the background
- * whole-library pass.
+ * `method` picks the RhythmExtractor2013 flavor. Both passes use 'degara'
+ * (~0.57 s per 30 s clip end to end, NO confidence — the field is omitted).
+ * 'multifeature' (~1.83 s, returns a confidence) is kept for experiments: on
+ * 36 known-tempo preview clips it was no more accurate (75% vs 72% exact BPM,
+ * both ~17% octave errors) and its confidence didn't flag the octave errors.
  */
 export async function analyzePCM(
   id: string,
   data: Float32Array,
   sampleRate: number,
-  method: RhythmMethod = 'multifeature',
+  method: RhythmMethod = 'degara',
 ): Promise<TrackFeatures> {
   const essentia = await getEssentia()
   const signal = essentia.arrayToVector(data)
