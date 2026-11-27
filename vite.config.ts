@@ -17,6 +17,10 @@ export default defineConfig({
           'vendor-framer': ['framer-motion'],
           'vendor-lottie': ['lottie-react'],
           'vendor-zustand': ['zustand'],
+          // Only ever imported by the lazy 3D chunks (loading tape, sign-in hero),
+          // so it stays out of the entry bundle; named so it isn't called after
+          // whichever shared module Rollup happens to pick.
+          'vendor-three': ['three', '@react-three/fiber'],
         },
       },
     },

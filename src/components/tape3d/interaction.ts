@@ -15,6 +15,8 @@ import * as THREE from 'three'
  */
 export interface SpinOptions {
   rest?: THREE.Quaternion
+  /** Where the object sits on the canvas (fractions of its width / height); default centre. */
+  anchor?: [number, number]
   maxTilt?: number
   tiltRangePx?: number
   pxPerTurn?: number
@@ -32,14 +34,20 @@ function rotateInParent(obj: THREE.Object3D, ax: number, ay: number) {
   obj.quaternion.premultiply(_q.setFromAxisAngle(_axisX, ax))
 }
 
-/** Cursor on the canvas, and on <body> too so "grabbing" holds outside the canvas mid-drag. */
+/**
+ * Cursor on the canvas, and on <body> too so "grabbing" holds outside the
+ * canvas mid-drag; text selection is off for the duration of a drag.
+ */
 function setCursor(el: HTMLElement, cursor: string) {
   el.style.cursor = cursor
-  document.body.style.cursor = cursor === 'grabbing' ? cursor : ''
+  const grabbing = cursor === 'grabbing'
+  document.body.style.cursor = grabbing ? cursor : ''
+  document.body.style.userSelect = grabbing ? 'none' : ''
 }
 
 export function useSpinInteraction({
   rest,
+  anchor = [0.5, 0.5],
   maxTilt = THREE.MathUtils.degToRad(16),
   tiltRangePx = 380,
   pxPerTurn = 540,
@@ -55,6 +63,7 @@ export function useSpinInteraction({
   const pointer = useRef({ x: 0, y: 0 })
   const drag = useRef({ active: false, x: 0, y: 0, t: 0, vx: 0, vy: 0, calmSince: 0 })
   const radPerPx = (Math.PI * 2) / pxPerTurn
+  const [ax0, ay0] = anchor
 
   // Start at rest.
   useEffect(() => { spin.current?.quaternion.copy(restQ.current) }, [])
@@ -64,8 +73,8 @@ export function useSpinInteraction({
     const onMove = (e: PointerEvent) => {
       const r = gl.domElement.getBoundingClientRect()
       if (!reduce) {
-        pointer.current.x = THREE.MathUtils.clamp((e.clientX - (r.left + r.width / 2)) / tiltRangePx, -1, 1)
-        pointer.current.y = THREE.MathUtils.clamp(-(e.clientY - (r.top + r.height / 2)) / tiltRangePx, -1, 1)
+        pointer.current.x = THREE.MathUtils.clamp((e.clientX - (r.left + r.width * ax0)) / tiltRangePx, -1, 1)
+        pointer.current.y = THREE.MathUtils.clamp(-(e.clientY - (r.top + r.height * ay0)) / tiltRangePx, -1, 1)
       }
       const d = drag.current
       if (!d.active || !spin.current) return
@@ -95,7 +104,7 @@ export function useSpinInteraction({
       window.removeEventListener('pointercancel', onUp)
       setCursor(gl.domElement, '')
     }
-  }, [gl, tiltRangePx, radPerPx])
+  }, [gl, tiltRangePx, radPerPx, ax0, ay0])
 
   const onGrab = useCallback((e: ThreeEvent<PointerEvent>) => {
     e.stopPropagation()
