@@ -4,15 +4,15 @@
  * The cache stores RAW per-track components (see featureCache.TrackFeatures).
  * Each component is normalized to its PERCENTILE RANK within the user's own
  * analyzed library (0 = lowest, 100 = highest), then the three slider values
- * are composed as weighted blends of percentiles:
+ * are composed as weighted blends of percentiles, re-ranked into percentiles:
  *
  *   pace   = P(bpm)
- *   energy = 0.45·P(loudness) + 0.30·P(onsetRate) + 0.25·P(dynamicComplexity)
- *   mood   = 0.45·P(centroidHz) + 0.30·P(modeScore) + 0.25·P(danceability)
+ *   energy = R(0.45·P(loudness) + 0.30·P(onsetRate) + 0.25·P(dynamicComplexity))
+ *   mood   = R(0.45·P(centroidHz) + 0.30·P(modeScore) + 0.25·P(danceability))
  *
- * Blending percentiles (not raw values) keeps units comparable, and because
- * the blend happens here — not in the analysis worker — the weights can be
- * re-tuned without re-analyzing the library.
+ * (R = percentile among all tracks' blends.) Blending percentiles (not raw
+ * values) keeps units comparable, and because the blend happens here — not in
+ * the analysis worker — the weights can be re-tuned without re-analyzing.
  */
 import type { TrackFeatures } from './featureCache'
 
@@ -47,52 +47,98 @@ function countBelow(sorted: Float64Array, v: number, orEqual: boolean): number {
 }
 
 /**
- * Mid-rank percentile of `v` in an ascending-sorted array:
+ * Mid-rank percentile (0–100, unrounded) of `v` in an ascending-sorted array:
  * ((count < v) + (count ≤ v)) / 2 / n × 100. Tied values (integer BPMs,
  * mostly) land in the middle of their tie block; ranking them at its top
  * biased common tempos upward by half the block.
  */
-function percentile(sorted: Float64Array, v: number): number {
+function rank(sorted: Float64Array, v: number): number {
   const n = sorted.length
   if (n <= 1) return 50 // not enough data to rank — treat as neutral
-  return Math.round(((countBelow(sorted, v, false) + countBelow(sorted, v, true)) / 2 / n) * 100)
+  const le = countBelow(sorted, v, true)
+  // Second search only when v is tied (continuous features almost never are).
+  const lt = le > 0 && sorted[le - 1] === v ? countBelow(sorted, v, false) : le
+  return ((lt + le) / 2 / n) * 100
+}
+
+type WeightList = readonly (readonly [Component, number])[]
+const ENERGY_LIST = Object.entries(ENERGY_WEIGHTS) as unknown as WeightList
+const MOOD_LIST = Object.entries(MOOD_WEIGHTS) as unknown as WeightList
+
+/** Weighted sum of one track's component percentiles (same summation order as blendAll). */
+function blend(list: WeightList, sorted: Record<Component, Float64Array>, f: TrackFeatures): number {
+  let s = 0
+  for (let k = 0; k < list.length; k++) s += list[k][1] * rank(sorted[list[k][0]], f[list[k][0]])
+  return s
+}
+
+/**
+ * rank() of every entry of `values` (whose sorted copy is `sorted`) in one
+ * scan of the tie blocks instead of n binary searches — same arithmetic, so
+ * the results are identical to rank().
+ */
+function rankAll(sorted: Float64Array, values: Float64Array): Float64Array {
+  const n = sorted.length
+  const midRank = new Map<number, number>()
+  for (let a = 0; a < n; ) {
+    let b = a + 1
+    while (b < n && sorted[b] === sorted[a]) b++
+    midRank.set(sorted[a], n <= 1 ? 50 : ((a + b) / 2 / n) * 100)
+    a = b
+  }
+  const out = new Float64Array(n)
+  for (let i = 0; i < n; i++) out[i] = midRank.get(values[i])!
+  return out
+}
+
+/** Every track's blend at once (the build's hot path; same summation order as blend()). */
+function blendAll(list: WeightList, sorted: Record<Component, Float64Array>, values: Record<Component, Float64Array>, n: number): Float64Array {
+  const out = new Float64Array(n)
+  for (let k = 0; k < list.length; k++) {
+    const [c, w] = list[k]
+    const ranks = rankAll(sorted[c], values[c])
+    for (let i = 0; i < n; i++) out[i] += w * ranks[i]
+  }
+  return out
 }
 
 /**
  * Build a normalizer from the current set of analyzed features: one numeric
- * typed-array sort per component (~3× faster than a comparator sort, but still
- * ~4 ms at 10k tracks). Call sites should use getNormalizer(), which builds it
+ * typed-array sort per component, then the Energy and Mood blends of every
+ * track, sorted too. Call sites should use getNormalizer(), which builds it
  * once per featuresMap.
+ *
+ * Energy and Mood are RE-RANKED: a track's value is the percentile of its
+ * blend among all tracks' blends. A weighted average of three percentiles
+ * crowds toward the middle (sd ~17 vs 29 for a single percentile; almost no
+ * track reached 85+ or 15−), which left the slider ends empty and let Pace
+ * distances outweigh Energy/Mood ones in multi-slider sorts. Re-ranked, all
+ * three sliders are uniform 0–100 — and only the weights' relative sizes and
+ * signs matter.
  */
 export function buildNormalizer(featuresMap: Map<string, TrackFeatures>): FeatureNormalizer {
   let n = 0
   for (const f of featuresMap.values()) if (!f.unanalyzable) n++ // tombstones carry zeroed sentinels, not data
-  const sorted = {} as Record<Component, Float64Array>
-  for (const c of COMPONENTS) sorted[c] = new Float64Array(n)
+  const values = {} as Record<Component, Float64Array>
+  for (const c of COMPONENTS) values[c] = new Float64Array(n)
   let i = 0
   for (const f of featuresMap.values()) {
     if (f.unanalyzable) continue
-    for (const c of COMPONENTS) sorted[c][i] = f[c]
+    for (const c of COMPONENTS) values[c][i] = f[c]
     i++
   }
-  for (const c of COMPONENTS) sorted[c].sort()
+  const sorted = {} as Record<Component, Float64Array>
+  for (const c of COMPONENTS) sorted[c] = values[c].slice().sort()
 
-  const P = (c: Component, f: TrackFeatures) => percentile(sorted[c], f[c])
+  const energyBlends = blendAll(ENERGY_LIST, sorted, values, n).sort()
+  const moodBlends = blendAll(MOOD_LIST, sorted, values, n).sort()
 
   return {
     count: n,
     normalize: (f: TrackFeatures): NormalizedFeatures => ({
-      pace: P('bpm', f),
-      energy: Math.round(
-        ENERGY_WEIGHTS.loudness * P('loudness', f) +
-        ENERGY_WEIGHTS.onsetRate * P('onsetRate', f) +
-        ENERGY_WEIGHTS.dynamicComplexity * P('dynamicComplexity', f),
-      ),
-      mood: Math.round(
-        MOOD_WEIGHTS.centroidHz * P('centroidHz', f) +
-        MOOD_WEIGHTS.modeScore * P('modeScore', f) +
-        MOOD_WEIGHTS.danceability * P('danceability', f),
-      ),
+      pace: Math.round(rank(sorted.bpm, f.bpm)),
+      energy: Math.round(rank(energyBlends, blend(ENERGY_LIST, sorted, f))),
+      mood: Math.round(rank(moodBlends, blend(MOOD_LIST, sorted, f))),
     }),
   }
 }
