@@ -102,7 +102,9 @@ export function extrude(shape: THREE.Shape, depth: number, bevel: number): THREE
 // ── Tape layout (mm) ────────────────────────────────────────────────────────
 export const TAPE_W = 100
 export const TAPE_H = 63
-export const HALF_T = 6            // each shell half; full tape is 12 mm thick
+// Real cassettes are 12 mm thick; 9.6 reads better on screen (12 looked like
+// two tapes stacked). Faces sit at z = ±HALF_T.
+export const HALF_T = 4.8
 export const CORNER_R = 1.8
 
 export const REEL_X = 21.3         // hub hole centres at ±REEL_X
@@ -137,8 +139,8 @@ export function addThroughHoles(shape: THREE.Shape, opts: { reels?: boolean; win
   return shape
 }
 
-/** One shell half: the full outline with every through-hole. */
-export function shellHalfShape(): THREE.Shape {
+/** The shell outline with every through-hole (extruded once, full thickness). */
+export function shellShape(): THREE.Shape {
   const s = roundedRect(new THREE.Shape(), 0, 0, TAPE_W, TAPE_H, CORNER_R)
   return addThroughHoles(s, { reels: true, window: true, bottom: true })
 }
@@ -166,9 +168,13 @@ export function reelPlateauShape(): THREE.Shape {
   return addThroughHoles(s, { reels: true, window: true })
 }
 
-/** Raised head-area trapezoid along the bottom edge. */
+/**
+ * Raised head-area trapezoid, running flush into the bottom edge (so the edge
+ * where the tape is exposed is thicker there, like a real shell).
+ */
 export function trapezoidShape(): THREE.Shape {
-  const pts: [number, number][] = [[-35.0, -31.2], [35.0, -31.2], [32.8, -16.2], [-32.8, -16.2]]
-  const s = roundedPolygon(new THREE.Shape(), pts, [0.4, 0.4, 1.2, 1.2])
+  const y0 = -TAPE_H / 2
+  const pts: [number, number][] = [[-35.4, y0], [35.4, y0], [32.8, -16.2], [-32.8, -16.2]]
+  const s = roundedPolygon(new THREE.Shape(), pts, [0.2, 0.2, 1.4, 1.4])
   return addThroughHoles(s, { bottom: true })
 }

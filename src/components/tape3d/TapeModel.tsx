@@ -3,7 +3,7 @@ import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import {
   HALF_T, REEL_X, REEL_Y, SCREWS, TAPE_H, WINDOW,
-  circle, extrude, labelRidgeShape, reelPlateauShape, roundedRect, shellHalfShape, trapezoidShape,
+  CORNER_R, TAPE_W, circle, extrude, labelRidgeShape, reelPlateauShape, roundedRect, shellShape, trapezoidShape,
 } from './shapes'
 import {
   makeBackLabelTexture, makeGrainTexture, makeHeadOpeningsTexture, makeImageTexture, makePackTexture, makeScaleTexture,
@@ -38,7 +38,8 @@ const LCD = { cx: 0, cy: 18.55, w: 84, h: 13.7 }
 const LOGO = { cx: -31, cy: -10.2, w: 26, h: 26 / 3.5 }
 const BAR = { cx: 0, cy: -19.95, w: 56, h: 1.72 }
 const SCALE = { cx: 0, cy: -1.4, w: 24, h: 4.6 }
-const HEAD_EDGE = { w: 64, h: 10 } // bottom-edge openings decal (x span, z span)
+// Bottom-edge openings decal: x span, z span (the flat strip between the face bevels).
+const HEAD_EDGE = { w: 64, h: 2 * (HALF_T - 0.9) }
 
 // Tape packs: total tape area is conserved, so r_left² + r_right² is constant.
 const HUB_R = 8.6
@@ -52,7 +53,9 @@ const TAPE_SPEED = 22
 // Front-face detail heights (z of each part's base; parts sink 0.2 mm into the face).
 const FACE = HALF_T
 const PLATEAU_TOP = FACE + 0.5
-const TRAP_TOP = FACE + 0.6
+const TRAP_RAISE = 1.5 // head-area trapezoid stands well proud of the face
+const TRAP_TOP = FACE + TRAP_RAISE
+const HUB_H = 2 * (HALF_T - 1) // hub face sits 1 mm under the shell face
 
 function packRadii(p: number): [number, number] {
   const a = PACK_MIN * PACK_MIN, b = PACK_MAX * PACK_MAX
@@ -87,16 +90,22 @@ export function TapeModel({ look, progress, lcdTexture, logoUrl }: Props) {
     const backLabelTex = makeBackLabelTexture()
     const headTex = makeHeadOpeningsTexture(HEAD_EDGE.w, HEAD_EDGE.h)
 
-    const shell = extrude(shellHalfShape(), HALF_T, 0.8)
+    // One piece (two extruded halves met in a deep V-groove and read as two
+    // tapes stacked); the moulding seam is a hairline ring instead.
+    const shell = extrude(shellShape(), HALF_T * 2, 0.8)
+    const seamShape = roundedRect(new THREE.Shape(), 0, 0, TAPE_W + 0.06, TAPE_H + 0.06, CORNER_R + 0.03)
+    seamShape.holes.push(roundedRect(new THREE.Path(), 0, 0, TAPE_W - 2, TAPE_H - 2, CORNER_R))
+    const seam = extrude(seamShape, 0.14, 0)
+    seam.translate(0, 0, -0.07)
     const ridge = extrude(labelRidgeShape(), 0.55, 0.2)
     const plateau = extrude(reelPlateauShape(), 0.7, 0.28)
-    const trapezoid = extrude(trapezoidShape(), 0.8, 0.3)
+    const trapezoid = extrude(trapezoidShape(), TRAP_RAISE + 0.2, 0.55)
 
     const hubShape = circle(0, 0, HUB_R, new THREE.Shape())
     hubShape.holes.push(circle(0, 0, 4.4))
-    const hub = extrude(hubShape, 10, 0.25)
-    hub.translate(0, 0, -5)
-    const tooth = new THREE.BoxGeometry(1.05, 1.3, 9.6)
+    const hub = extrude(hubShape, HUB_H, 0.25)
+    hub.translate(0, 0, -HUB_H / 2)
+    const tooth = new THREE.BoxGeometry(1.05, 1.3, HUB_H - 0.4)
     tooth.translate(0, 4.4 - 0.55, 0)
 
     const packSide = new THREE.CylinderGeometry(1, 1, TAPE_WIDTH, 96, 1, true)
@@ -129,6 +138,7 @@ export function TapeModel({ look, progress, lcdTexture, logoUrl }: Props) {
     const packCapMat = new THREE.MeshStandardMaterial({ map: packTex, roughness: 0.32, metalness: 0.2, envMapIntensity: 0.5 })
     const screwMat = new THREE.MeshStandardMaterial({ color: '#8a8a90', metalness: 1, roughness: 0.38 })
     const slotMat = new THREE.MeshStandardMaterial({ color: '#0b0b0c', roughness: 0.8 })
+    const seamMat = new THREE.MeshStandardMaterial({ color: '#2a0505', roughness: 0.75 })
     const wellMat = new THREE.MeshStandardMaterial({ color: '#000', transparent: true, opacity: 0.35, roughness: 1 })
     const glassMat = new THREE.MeshPhysicalMaterial({
       color: '#3a3030', transparent: true, opacity: 0.22, roughness: 0.04,
@@ -152,7 +162,7 @@ export function TapeModel({ look, progress, lcdTexture, logoUrl }: Props) {
 
     return {
       grain, packTex, scaleTex, backLabelTex, headTex, backLabelMat, headMat,
-      shell, ridge, plateau, trapezoid, hub, tooth, packSide, lcdBezel, barTrack, barFill,
+      shell, seam, seamMat, ridge, plateau, trapezoid, hub, tooth, packSide, lcdBezel, barTrack, barFill,
       screwHead, screwSlot, screwWell,
       shellMat, hubMat, packSideMat, packCapMat, screwMat, slotMat, wellMat, glassMat, bezelMat, lcdMat,
       scaleMat, trackMat, fillMat,
@@ -259,7 +269,7 @@ export function TapeModel({ look, progress, lcdTexture, logoUrl }: Props) {
     <group rotation={[0, side === 'B' ? Math.PI : 0, 0]}>
       <mesh geometry={res.ridge} material={res.shellMat} position={[0, 0, FACE - 0.2]} />
       <mesh geometry={res.plateau} material={res.shellMat} position={[0, 0, PLATEAU_TOP - 0.7]} />
-      <mesh geometry={res.trapezoid} material={res.shellMat} position={[0, 0, TRAP_TOP - 0.8]} />
+      <mesh geometry={res.trapezoid} material={res.shellMat} position={[0, 0, FACE - 0.2]} />
 
       {SCREWS.map(([x, y], i) => (
         <group key={i} position={[x, y, FACE]} rotation={[0, 0, 0.35 + i * 0.9 + (side === 'B' ? 0.6 : 0)]}>
@@ -298,9 +308,9 @@ export function TapeModel({ look, progress, lcdTexture, logoUrl }: Props) {
 
   return (
     <group ref={root}>
-      {/* Shell halves (seam at z = 0 from the meeting bevels) */}
-      <mesh geometry={res.shell} material={res.shellMat} />
+      {/* Shell: one solid piece + hairline moulding seam around the sides */}
       <mesh geometry={res.shell} material={res.shellMat} position={[0, 0, -HALF_T]} />
+      <mesh geometry={res.seam} material={res.seamMat} />
 
       {face('A')}
       {face('B')}

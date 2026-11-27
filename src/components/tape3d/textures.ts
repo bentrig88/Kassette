@@ -333,7 +333,7 @@ export function makeHeadOpeningsTexture(wMm: number, hMm: number): THREE.CanvasT
   const px = 20
   const { c, ctx } = canvas(Math.round(wMm * px), Math.round(hMm * px))
   const W = c.width, H = c.height
-  const openH = 6 * px, tapeH = 3.81 * px
+  const openH = Math.min(6, hMm - 1.6) * px, tapeH = 3.81 * px
   const openings: [number, number][] = [[0, 13], [-18.5, 6.5], [18.5, 6.5], [-27, 3], [27, 3]]
   for (const [cx, w] of openings) {
     const x = W / 2 + (cx - w / 2) * px, y = (H - openH) / 2
