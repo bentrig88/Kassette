@@ -1,9 +1,25 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Component, Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { motion } from 'framer-motion'
 import type { Track } from '../types/music'
 import { buildNormalizer } from '../services/featureNormalize'
 import { useAssetPreloader } from '../hooks/useAssetPreloader'
-import { LoadingTape } from './LoadingTape'
+
+// Lazy: three.js + R3F live in their own chunk (kept out of the main bundle);
+// main.tsx starts fetching it at boot so it's usually ready by now.
+const LoadingTape3D = lazy(() => import('./LoadingTape3D'))
+
+/**
+ * If WebGL is unavailable or the 3D chunk fails to load, show an empty tape
+ * slot instead of letting the error unmount the app — the heading still says
+ * we're loading and the screen still exits normally.
+ */
+class TapeBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  componentDidCatch(err: unknown) { console.warn('[LoadingScreen] 3D tape unavailable:', err) }
+  render() { return this.state.failed ? <div className="loading-tape" /> : this.props.children }
+}
 import type { ScreenTrack, ScreenMeta } from './TrackScreen'
 import authBg from '../assets/auth/auth-background.webp'
 import { usePlayerStore } from '../store/playerStore'
@@ -145,29 +161,26 @@ export function LoadingScreen({ libraryProgress, libraryDone, tracksPool, firstB
         <div className="ls-heading-main">BUILDING YOUR KASSETTES</div>
       </div>
 
-      {/* Tape — fades in on mount, drifts + rotates, shadow animates in on concrete. */}
+      {/* Tape — fades in on mount. The 3D scene runs its own drift, mouse
+          tilt / drag-to-spin, and a shadow that fades in on concrete. */}
       <motion.div
         className="ls-tape-wrap"
         initial={{ opacity: 0 }}
-        animate={{
-          opacity: 1,
-          x: [-10, 12],
-          y: [-8, 10],
-          rotate: [-2, 2.5],
-        }}
-        transition={{
-          opacity: { duration: 0.6, ease: 'easeOut' },
-          x: { duration: 5, ease: 'easeInOut', repeat: Infinity, repeatType: 'reverse' },
-          y: { duration: 6, ease: 'easeInOut', repeat: Infinity, repeatType: 'reverse' },
-          rotate: { duration: 7, ease: 'easeInOut', repeat: Infinity, repeatType: 'reverse' },
-        }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.6, ease: 'easeOut' }}
       >
-        <motion.div
-          animate={{ filter: concrete ? 'drop-shadow(0 40px 55px rgba(0,0,0,0.5))' : 'drop-shadow(0 0px 0px rgba(0,0,0,0))' }}
-          transition={{ duration: 0.6, ease: 'easeOut' }}
-        >
-          <LoadingTape progress={combined} now={now} next={next} nowMeta={nowMeta} nextMeta={nextMeta} />
-        </motion.div>
+        <TapeBoundary>
+          <Suspense fallback={<div className="loading-tape" />}>
+            <LoadingTape3D
+              progress={combined}
+              now={now}
+              next={next}
+              nowMeta={nowMeta}
+              nextMeta={nextMeta}
+              shadow={concrete}
+            />
+          </Suspense>
+        </TapeBoundary>
       </motion.div>
     </motion.div>
   )
