@@ -598,22 +598,6 @@ input[type='range'] {
   align-items: flex-start;
 }
 
-/* 2D/3D loading-tape toggle — left of ⚙ (16 + 38 + 10 gap). Not above it:
-   ⚙'s panel opens upward from its button and would cover a stacked button. */
-.dbg-root--tape3d {
-  right: 64px;
-}
-.dbg-toggle--text {
-  font-family: 'Kode Mono', monospace;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.5px;
-}
-.dbg-toggle--on {
-  background: rgba(226, 0, 37, 0.85);
-  border-color: rgba(255, 255, 255, 0.45);
-}
-
 .dbg-toggle {
   width: 38px;
   height: 38px;
@@ -2356,61 +2340,11 @@ input[type='range'] {
 
 /* ── Loading-screen tape ─────────────────────────────────── */
 .loading-tape {
-  --cw: 495px;   /* 330 * 1.5 */
+  --cw: 495px;   /* 330 * 1.5 — the slot the 3D tape fills (see LoadingTape3D) */
   --ch: 330px;   /* 220 * 1.5 */
   position: relative;
   width: var(--cw);
   height: var(--ch);
-}
-.loading-tape .ct-body {
-  position: absolute;
-  inset: 0;
-}
-
-/* Shared LCD, shrunk from its 410×67 player size into the tape screen area.
-   410 * 0.62 ≈ 254px wide. Positions are tuned in the browser. */
-.loading-tape-screen {
-  position: absolute;
-  left: 50%;
-  top: calc(12% - 5px);
-  transform: translateX(-50%) scale(1);
-  transform-origin: top center;
-  z-index: 5;
-}
-/* The shared .np-screen carries the player's own absolute left/top (207px,
-   301px). Neutralize it here so the wrapper above controls placement and the
-   screen keeps its intrinsic 410×67 size (then scaled). */
-.loading-tape-screen .np-screen {
-  position: static;
-  left: auto;
-  top: auto;
-}
-
-.loading-tape-logo {
-  position: absolute;
-  left: 6%;
-  bottom: 28%;
-  width: 26%;
-  height: auto;
-  z-index: 5;
-}
-
-.loading-tape-bar {
-  position: absolute;
-  left: 22%;
-  right: 22%;
-  bottom: 17%;
-  height: 9px;
-  background: rgba(0, 0, 0, 0.35);
-  border-radius: 3px;
-  overflow: hidden;
-  z-index: 5;
-}
-.loading-tape-bar-fill {
-  height: 100%;
-  background: #FFFDBC;
-  border-radius: 3px;
-  transition: width 0.25s ease;
 }
 
 /* ── Loading screen (post-auth library load) ─────────────── */
@@ -2419,6 +2353,8 @@ input[type='range'] {
   inset: 0;
   z-index: 50;
   overflow: hidden;
+  -webkit-user-select: none; /* dragging the 3D tape mustn't select the heading */
+  user-select: none;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2485,8 +2421,8 @@ input[type='range'] {
   z-index: 2;
 }
 
-/* Experimental 3D tape (LoadingTape3D): same 495×330 slot as the 2D tape;
-   the WebGL canvas overhangs it (inset set inline) for shadow + tilt. */
+/* 3D loading tape (LoadingTape3D): the WebGL canvas overhangs the 495×330
+   .loading-tape slot (inset set inline) so shadow + spins never crop. */
 .loading-tape-3d-canvas {
   position: absolute;
   touch-action: none; /* the tape can be dragged to spin it */

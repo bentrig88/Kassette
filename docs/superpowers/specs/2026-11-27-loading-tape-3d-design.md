@@ -1,5 +1,10 @@
 # 3D Loading Tape — Design (experiment)
 
+> **Outcome (2026-11-27):** adopted. The 3D tape is now the only loading tape; the 2D tape and the
+> dev 2D/3D toggle were removed, with an error boundary falling back to an empty slot if WebGL or the
+> lazy chunk fails. Later iterations added drag-to-spin, side B, a one-piece 8 mm shell, a raised
+> head area and a real-silhouette shadow (see CLAUDE.md "3D Loading Tape").
+
 ## Intent
 Try a realistic 3D cassette in place of the flat composite (WebP body + SVG reels), starting with the
 red tape on the post-auth loading screen ("LOADING YOUR LIBRARY / BUILDING YOUR KASSETTES"). If it looks

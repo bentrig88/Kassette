@@ -58,8 +58,8 @@ src/
     AuthScreen.tsx          Apple Music connect UI — Figma diagonal layout + tape hero + displacement
     AuthIntro.tsx           Pre-auth Lottie loader (loading → reveal → red diagonal slides away)
     LoadingScreen.tsx       Post-auth library loading overlay (red → concrete crossfade, cycling LCD)
-    LoadingTape.tsx         Cassette tape for the loading screen (reels spin, LCD cycles, loading bar)
-    TrackScreen.tsx         Presentational now/next LCD — shared by CassettePlayer + LoadingTape
+    LoadingTape3D.tsx       Loading-screen tape: lazy three.js/R3F cassette (reels, live LCD, bar, drag-to-spin)
+    TrackScreen.tsx         Presentational now/next LCD for CassettePlayer (the 3D tape redraws the same layout into a canvas)
     TrackDisplay.tsx        Owns featuresMap subscription + normalizer; renders TrackScreen for player
     CassetteCarousel.tsx    Draggable genre cassette carousel (+ "CHOOSE YOUR GENRE" title)
     CassettePlayer.tsx      Main player: VU meter, tape bay, track display, controls
@@ -70,14 +70,11 @@ src/
     VhsDebug.tsx            Dev 📼 panel: all VHS + displacement-band sliders (bottom-left)
     BackgroundDebug.tsx     Dev ⚙ panel: blur + dark-overlay sliders (CSS vars, localStorage)
     SubgenreSelect.tsx      Checkbox multi-select dropdown for the Mixtape Filters subgenre picker
-    LoadingTape3D.tsx       EXPERIMENT: lazy three.js/R3F loading tape (dev 2D/3D toggle)
-    Tape3dToggle.tsx        Dev 2D/3D button, bottom-right LEFT of ⚙ (localStorage kassette-dbg-tape3d)
     tape3d/                 Procedural cassette: shapes.ts (mm layout + extrusions), textures.ts (LCD/shadow/grain canvases), TapeModel.tsx
   dev/
     TapePreview.tsx         DEV ONLY `/?tape-preview` — loading screen held open with sample tracks, no sign-in
   assets/
     tapes/
-      cassette0-body-flat.webp      Loading-screen cassette body (neutral/no-genre style)
       cassette-body-flat.webp       Flattened WebP body for Rock (cassette1 = default)
       cassette2-body-flat.webp      … cassette style variants (2–8, one per genre)
       cassette3-body-flat.webp
@@ -315,13 +312,13 @@ Apple's preview URLs (`audio-ssl.itunes.apple.com`) support CORS browser fetch. 
 After MusicKit authorization, a full-screen `LoadingScreen` overlay (`src/components/LoadingScreen.tsx`) replaces the old bare loading spinner. It sits on top of the player (which mounts underneath as soon as cassettes exist, so the fade-out crossfades seamlessly).
 
 ### Flow
-1. **Red phase** (~1s): solid red field; `LoadingTape` (`LoadingTape.tsx`) fades in with endlessly spinning reels and an LCD that cycles through RANDOM real library tracks (streamed live via `fetchLibraryTracks` `onProgress`). Meta uses cached features when available, otherwise random values.
+1. **Red phase** (~1s): solid red field; the 3D tape (`LoadingTape3D.tsx`, see "3D Loading Tape" below) fades in with endlessly spinning reels and an LCD that cycles through RANDOM real library tracks (streamed live via `fetchLibraryTracks` `onProgress`). Meta uses cached features when available, otherwise a dim "—".
 2. **Concrete phase** (after 1s): crossfades to `auth-background.webp` at 40% opacity under a white bottom→top gradient, with heading "LOADING YOUR LIBRARY / BUILDING YOUR KASSETTES" and an animated drop-shadow on the tape. The tape drifts and rotates slowly.
 3. **Exit**: once library fetch is done AND `useAssetPreloader` reports complete, the overlay fades out (0.45s) revealing the player. `onComplete` unmounts it.
 4. **Loading bar**: `0.5 · libraryProgress + 0.5 · assetProgress` drives the bar on the tape.
 
 ### New components
-- **`TrackScreen`** (`src/components/TrackScreen.tsx`) — presentational now/next LCD; shared by `CassettePlayer` (via `TrackDisplay`) and `LoadingTape`. Props: `now`, `nowTime`, `nowDuration`, `nowProgress`, `nowMeta`, `next`, `nextMeta`.
+- **`TrackScreen`** (`src/components/TrackScreen.tsx`) — presentational now/next LCD; used by `CassettePlayer` (via `TrackDisplay`); the 3D loading tape redraws the same layout into a canvas texture (`tape3d/textures.ts` `drawLcd`). Props: `now`, `nowTime`, `nowDuration`, `nowProgress`, `nowMeta`, `next`, `nextMeta`.
 - **`TrackDisplay`** (`src/components/TrackDisplay.tsx`) — owns the `featuresMap` Zustand subscription + normalizer so `CassettePlayer` no longer re-renders on every analyzed track. Wrapped in `React.memo`.
 - **`useAssetPreloader`** (`src/hooks/useAssetPreloader.ts`) — preloads all player + cassette + scene + auth images in parallel. Failed images count as done; 15s safety timeout forces completion. Does NOT preload the 8 genre backgrounds (those are prefetched lazily by `GenreBackground`).
 
@@ -515,7 +512,7 @@ The cassette body (`ct-swapable`) is rendered as a single pre-composited **WebP*
 
 The tape layer stack is: **reels** (SVG, behind body) + **body** (WebP, `ct-swapable`) + **sticker** (genre label, on top). The old `.ct-window` overlay layer has been removed — the window cutout is already baked into the flattened body WebP.
 
-`cassette0-body-flat.webp` is a neutral loading-screen cassette (no genre branding); it is used by `LoadingTape` and is not in `genreBodyMap`.
+(The old neutral `cassette0-body-flat.webp` loading-screen body was removed with the 2D loading tape.)
 
 To regenerate the flat WebP after a Figma design change:
 ```bash
@@ -532,7 +529,7 @@ export const genreBodyMap: Record<string, string> = {
   ...
 }
 ```
-**Only edit this file** to reassign styles. All 8 genres have a dedicated flattened body WebP (`cassette1`–`cassette8`): Rock→1, Hip-Hop→2, Electronic→3, Reggae→4, **Folk→5**, **Classical→6**, **Jazz→7**, **Pop→8**. `cassette0-body-flat.webp` is the loading-screen cassette (not in this map). (Classical/Folk were swapped; Jazz/Pop moved off shared styles onto `cassette7`/`cassette8`.)
+**Only edit this file** to reassign styles. All 8 genres have a dedicated flattened body WebP (`cassette1`–`cassette8`): Rock→1, Hip-Hop→2, Electronic→3, Reggae→4, **Folk→5**, **Classical→6**, **Jazz→7**, **Pop→8**. (Classical/Folk were swapped; Jazz/Pop moved off shared styles onto `cassette7`/`cassette8`.)
 
 ### Door SFX (`useDoorSFX`)
 Two one-shot sounds wired into the door animation `useEffect` in `CassettePlayer`:
@@ -638,18 +635,19 @@ In the session where the user just authorized, MusicKit's `api` pipeline doesn't
 
 ---
 
-## 3D Loading Tape (experiment, branch `tape-3d`)
-Spec: `docs/superpowers/specs/2026-11-27-loading-tape-3d-design.md`. A procedural three.js + `@react-three/fiber` cassette that can replace the 2D loading-screen tape. **2D stays the default**; the dev button `Tape3dToggle` (bottom-right, left of ⚙ — ⚙'s panel opens upward, and ⚙ is already visible during the loading screen because the carousel mounts under the overlay) flips it, persisted as `kassette-dbg-tape3d`.
-- **Zero main-bundle cost when off:** `LoadingTape3D` is `React.lazy`; three.js lives only in that chunk (~257 KB gz). `main.tsx` warms the chunk at startup when the toggle is on. The toggle + hook add ~1 KB gz to the main chunk.
+## 3D Loading Tape
+Spec: `docs/superpowers/specs/2026-11-27-loading-tape-3d-design.md`. The post-auth loading screen's tape is a procedural three.js + `@react-three/fiber` cassette (`LoadingTape3D.tsx` + `tape3d/`). It started as an experiment behind a dev 2D/3D toggle; once adopted, the 2D tape (`LoadingTape.tsx`, `cassette0-body-flat.webp`) and the toggle were removed.
+- **Lazy chunk:** `LoadingTape3D` is `React.lazy`; three.js lives only in that chunk (~260 KB gz), never in the main bundle. `main.tsx` starts fetching it at boot (also on the pre-auth visit, so the post-connect reload hits HTTP cache).
+- **Failure-safe:** `LoadingScreen`'s `TapeBoundary` catches a WebGL-context or chunk-load failure and renders the empty 495×330 slot instead of unmounting the app; the screen still exits normally.
 - **Preview without auth:** `http://localhost:5173/?tape-preview` (dev only — `import.meta.env.DEV` gate in `main.tsx` drops it from prod builds) renders the real `LoadingScreen`, held open, with sample tracks + fake features and a looping progress.
 - **Model** (`tape3d/`): mm units, 100×63×8 (real tapes are 12 mm; 12 and 9.6 both read too chunky on screen). ONE solid extruded shell with through-holes — hubs/packs inside are only ever seen through holes, so the shell needn't be hollow — plus a hairline seam ring (two extruded halves met in a deep V-groove). Front mouldings (label rim, reel plateau, head trapezoid raised 1.5 mm and running flush into the bottom edge), Phillips screws, hubs with teeth, tape packs whose radii trade area as `progress` grows, smoky window glass, LCD (TrackScreen's layout redrawn into a `CanvasTexture` in Kode Mono), wordmark (auth-logo.svg rasterized), cream loading bar. `TapeLook` (`shellColor`, optional `shellMap`, `roughness`) is the hook for per-genre tapes.
 - **Curves are pre-sampled by radius** (`arcTo`/`circle` in shapes.ts, `curveSegments: 1`): three's `absarc` gives every arc 2×curveSegments points regardless of size — one tape was 218k triangles, now ~56k with both faces (≈3 ms/frame at 1710×1380 incl. shadow pass; 120 fps on a ProMotion Mac).
 - **Lighting:** procedural env map (emissive panels → PMREM, camera-side gradient wall for a sliding sheen), shadow-casting spot key (falloff = face gradient), weak fill, `NeutralToneMapping` (keeps the brand red from going orange). Inside parts get low `envMapIntensity` because IBL has no occlusion.
-- **Motion:** the 2D framer drift (x/y/rotate keyframes + periods) is reproduced in `useFrame`. Group nesting: `drift` (x/y/z-rot) → `tilt` (hover, screen-space) → `spin` (drag quaternion) → model.
+- **Motion:** the old 2D tape's framer drift (x/y/rotate keyframes + periods) is reproduced in `useFrame`. Group nesting: `drift` (x/y/z-rot) → `tilt` (hover, screen-space) → `spin` (drag quaternion) → model.
   - **Hover tilt** is measured from the TAPE's centre (canvas rect), full 16° at `TILT_RANGE_PX` = 380 px; off under reduced motion; paused while dragging.
   - **Drag-to-spin:** pointerdown on an invisible box hit-handle (one box to raycast, not ~50k triangles) → window pointermove rotates `spin` about the parent's X/Y axes (`rotateInParent`, so it always turns the way the cursor moves), 540 px per turn. Release keeps a decaying fling; after `SETTLE_AFTER` (2 s) of calm it slerps back to front. Canvas wrapper is now pointer-active (`touch-action: none`).
   - **Side B + edges:** the face mouldings render twice (`face('A')`, `face('B')` = same layout turned 180° about Y); side B has a printed "SIDE B" label (`makeBackLabelTexture`) instead of the LCD/bar; the bottom edge has a head-openings decal with the tape across it.
-  - **Shadow (`makeWallShadow`):** every frame the tape's real silhouette (only the hit box, on `SHADOW_LAYER`, drawn by an orthographic camera looking down −z) is rendered into a 128² target, separably gaussian-blurred (σ = 27.5 px, i.e. CSS `blur(55px)`), and used as the alpha map of a black plane 8 mm down / behind the tape. At rest it matches the 2D `drop-shadow(0 40px 55px rgba(0,0,0,.5))` profile within ±0.01 alpha; spun, it follows the outline. Fades in with the concrete phase.
+  - **Shadow (`makeWallShadow`):** every frame the tape's real silhouette (only the hit box, on `SHADOW_LAYER`, drawn by an orthographic camera looking down −z) is rendered into a 128² target, separably gaussian-blurred (σ = 27.5 px, i.e. CSS `blur(55px)`), and used as the alpha map of a black plane 8 mm down / behind the tape. At rest it matches the old 2D `drop-shadow(0 40px 55px rgba(0,0,0,.5))` profile within ±0.01 alpha; spun, it follows the outline. Fades in with the concrete phase.
   - **Canvas overhang** is `PAD_X` 180 / `PAD_Y` 240 px around the 495×330 slot — tall enough that a tape spun on end plus its shadow never touches the canvas edge (was cropped at 180).
 - `window.__tape3d` (dev only) exposes the R3F state for console perf checks.
 

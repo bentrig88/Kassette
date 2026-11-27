@@ -1,14 +1,25 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
+import { Component, Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { motion } from 'framer-motion'
 import type { Track } from '../types/music'
 import { buildNormalizer } from '../services/featureNormalize'
 import { useAssetPreloader } from '../hooks/useAssetPreloader'
-import { useTape3d } from '../hooks/useTape3d'
-import { LoadingTape } from './LoadingTape'
 
-// Lazy: three.js + R3F live in their own chunk, fetched only when the 3D
-// toggle is on (see useTape3d / Tape3dToggle).
+// Lazy: three.js + R3F live in their own chunk (kept out of the main bundle);
+// main.tsx starts fetching it at boot so it's usually ready by now.
 const LoadingTape3D = lazy(() => import('./LoadingTape3D'))
+
+/**
+ * If WebGL is unavailable or the 3D chunk fails to load, show an empty tape
+ * slot instead of letting the error unmount the app — the heading still says
+ * we're loading and the screen still exits normally.
+ */
+class TapeBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  componentDidCatch(err: unknown) { console.warn('[LoadingScreen] 3D tape unavailable:', err) }
+  render() { return this.state.failed ? <div className="loading-tape" /> : this.props.children }
+}
 import type { ScreenTrack, ScreenMeta } from './TrackScreen'
 import authBg from '../assets/auth/auth-background.webp'
 import { usePlayerStore } from '../store/playerStore'
@@ -32,7 +43,6 @@ function randInt(min: number, max: number) {
 
 export function LoadingScreen({ libraryProgress, libraryDone, tracksPool, firstBackgroundUrl, onComplete }: Props) {
   const featuresMap = usePlayerStore((s) => s.featuresMap)
-  const tape3d = useTape3d()
   const [phase, setPhase] = useState<'red' | 'concrete'>('red')
   const [exiting, setExiting] = useState(false)
   const [now, setNow] = useState<ScreenTrack | null>(null)
@@ -151,17 +161,15 @@ export function LoadingScreen({ libraryProgress, libraryDone, tracksPool, firstB
         <div className="ls-heading-main">BUILDING YOUR KASSETTES</div>
       </div>
 
-      {/* Tape — fades in on mount, drifts + rotates, shadow animates in on concrete.
-          EXPERIMENT: with the dev 2D/3D toggle on, the lazy WebGL tape renders
-          instead; it runs the same drift + its own shadow inside the scene. */}
-      {tape3d ? (
-        <motion.div
-          key="tape-3d"
-          className="ls-tape-wrap"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 0.6, ease: 'easeOut' }}
-        >
+      {/* Tape — fades in on mount. The 3D scene runs its own drift, mouse
+          tilt / drag-to-spin, and a shadow that fades in on concrete. */}
+      <motion.div
+        className="ls-tape-wrap"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.6, ease: 'easeOut' }}
+      >
+        <TapeBoundary>
           <Suspense fallback={<div className="loading-tape" />}>
             <LoadingTape3D
               progress={combined}
@@ -172,33 +180,8 @@ export function LoadingScreen({ libraryProgress, libraryDone, tracksPool, firstB
               shadow={concrete}
             />
           </Suspense>
-        </motion.div>
-      ) : (
-        <motion.div
-          key="tape-2d"
-          className="ls-tape-wrap"
-          initial={{ opacity: 0 }}
-          animate={{
-            opacity: 1,
-            x: [-10, 12],
-            y: [-8, 10],
-            rotate: [-2, 2.5],
-          }}
-          transition={{
-            opacity: { duration: 0.6, ease: 'easeOut' },
-            x: { duration: 5, ease: 'easeInOut', repeat: Infinity, repeatType: 'reverse' },
-            y: { duration: 6, ease: 'easeInOut', repeat: Infinity, repeatType: 'reverse' },
-            rotate: { duration: 7, ease: 'easeInOut', repeat: Infinity, repeatType: 'reverse' },
-          }}
-        >
-          <motion.div
-            animate={{ filter: concrete ? 'drop-shadow(0 40px 55px rgba(0,0,0,0.5))' : 'drop-shadow(0 0px 0px rgba(0,0,0,0))' }}
-            transition={{ duration: 0.6, ease: 'easeOut' }}
-          >
-            <LoadingTape progress={combined} now={now} next={next} nowMeta={nowMeta} nextMeta={nextMeta} />
-          </motion.div>
-        </motion.div>
-      )}
+        </TapeBoundary>
+      </motion.div>
     </motion.div>
   )
 }

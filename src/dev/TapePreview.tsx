@@ -4,17 +4,15 @@ import type { TrackFeatures } from '../services/featureCache'
 import { usePlayerStore } from '../store/playerStore'
 import { LoadingScreen } from '../components/LoadingScreen'
 import { VhsOverlay } from '../components/VhsOverlay'
-import { Tape3dToggle } from '../components/Tape3dToggle'
 import { useVhsParams } from '../hooks/useVhsParams'
 
 /**
  * DEV ONLY — `http://localhost:5173/?tape-preview`
  *
  * The real post-auth LoadingScreen, held open (libraryDone never flips) with
- * sample tracks and a looping fake library progress, so the loading tape (2D
- * or 3D, via the bottom-right toggle) can be inspected without signing in to
- * Apple Music. main.tsx only imports this behind `import.meta.env.DEV`, so it
- * never reaches a production build.
+ * sample tracks and a looping fake library progress, so the 3D loading tape
+ * can be inspected without signing in to Apple Music. main.tsx only imports
+ * this behind `import.meta.env.DEV`, so it never reaches a production build.
  */
 const SAMPLE: [string, string][] = [
   ['Velvet Static', 'The Night Shift'],
@@ -81,7 +79,6 @@ export function TapePreview() {
         onComplete={() => {}}
       />
       <VhsOverlay animate={false} />
-      <Tape3dToggle />
     </>
   )
 }

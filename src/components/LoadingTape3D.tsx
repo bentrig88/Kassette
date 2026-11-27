@@ -12,12 +12,11 @@ import { drawLcd, makeLcdCanvas } from './tape3d/textures'
 import type { LcdData } from './tape3d/textures'
 
 /**
- * EXPERIMENT — 3D version of the loading-screen tape (LoadingTape). Lazy
- * chunk: only fetched when the dev 2D/3D toggle is on, so three.js never
- * touches the main bundle.
+ * The post-auth loading-screen tape: a procedural three.js cassette. Lazy
+ * chunk (three.js stays out of the main bundle; main.tsx warms it at boot).
  *
- * Occupies the same 495×330 slot as the 2D tape (so the loading screen's
- * layout is unchanged); the WebGL canvas overhangs it (PAD_X / PAD_Y) far
+ * Occupies the 495×330 slot the old 2D tape used (so the loading screen's
+ * layout — e.g. the heading's height calc — is unchanged); the WebGL canvas overhangs it (PAD_X / PAD_Y) far
  * enough that the tape AND its shadow fit at any rotation. The drift/rotate
  * that framer-motion applies to the 2D tape runs inside the scene instead, so
  * the shadow stays put on the "wall" while the tape moves.
@@ -67,7 +66,7 @@ const SHADOW_TAPS = 8
 export default function LoadingTape3D(props: LoadingTape3DProps) {
   const [ready, setReady] = useState(false)
   return (
-    <div className="loading-tape loading-tape--3d">
+    <div className="loading-tape">
       <div
         className="loading-tape-3d-canvas"
         style={{ inset: `${-PAD_Y}px ${-PAD_X}px`, opacity: ready ? 1 : 0 }}
@@ -273,7 +272,8 @@ function Scene({ progress, now, next, nowMeta, nextMeta, shadow, look = RED }: L
 
   const onGrab = (e: ThreeEvent<PointerEvent>) => {
     e.stopPropagation()
-    e.nativeEvent.preventDefault() // no text selection while dragging
+    // (No preventDefault: R3F's listeners are passive. Text selection during a
+    // drag is blocked by user-select: none on .ls-root instead.)
     const d = drag.current
     d.active = true
     d.x = e.nativeEvent.clientX
