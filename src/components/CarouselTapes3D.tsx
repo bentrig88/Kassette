@@ -80,8 +80,8 @@ function CarouselScene() {
   useEffect(() => { preloadGenreArt() }, [])
 
   // Which items are near the viewport (mounted as 3D tapes).
-  const [visible, setVisible] = useState<string[]>([])
-  const visibleRef = useRef<string[]>([])
+  const [visible, setVisible] = useState<{ key: string; cassette: Cassette }[]>([])
+  const visibleSig = useRef('')
   // Last pose of every tape (the flight starts from the insert target's).
   const poses = useRef(new Map<string, Pose & { cassette: Cassette; insertTarget: boolean }>())
   const wrapperOpacity = useRef(1)
@@ -110,6 +110,7 @@ function CarouselScene() {
     if (inserted && !prevInserted.current && current) {
       const from = [...poses.current.values()].find((p) => p.insertTarget && p.cassette.id === current.id)
       if (from) setFlight({ cassette: current, from, t0: performance.now() / 1000 })
+      else setTapes3d({ landed: true }) // nothing to fly (shouldn't happen): just show the bay
     }
     if (!inserted && prevInserted.current) {
       setFlight(null)
@@ -125,15 +126,18 @@ function CarouselScene() {
 
     // Mount tapes for items within the viewport (± margin).
     const vw = state.size.width
-    const keys: string[] = []
+    // (Cassettes are captured here: by the time React mounts a tape, its DOM
+    // item may already be gone — e.g. the carousel unmounts on insert.)
+    const next: { key: string; cassette: Cassette }[] = []
     for (const [key, h] of carouselItems) {
       const r = h.wrapper.getBoundingClientRect()
-      if (r.right > -MARGIN_PX && r.left < vw + MARGIN_PX) keys.push(key)
+      if (r.right > -MARGIN_PX && r.left < vw + MARGIN_PX) next.push({ key, cassette: h.cassette })
     }
-    keys.sort()
-    if (keys.join('|') !== visibleRef.current.join('|')) {
-      visibleRef.current = keys
-      setVisible(keys)
+    next.sort((a, b) => (a.key < b.key ? -1 : 1))
+    const sig = next.map((v) => v.key).join('|')
+    if (sig !== visibleSig.current) {
+      visibleSig.current = sig
+      setVisible(next)
     }
 
     // Shadow pass (after the tapes' own frames have placed them).
@@ -171,8 +175,8 @@ function CarouselScene() {
       <directionalLight position={[300, -150, 150]} intensity={0.6} color="#eef3ff" />
       {/* Slightly larger than the viewport: it sits behind the tapes, so perspective shrinks it. */}
       <mesh ref={wallMesh} geometry={wall.planeGeo} material={wall.planeMat} scale={1.04} renderOrder={-1} />
-      {visible.map((key) => (
-        <CarouselTape key={key} itemKey={key} poses={poses} pointer={pointer} wrapperOpacity={wrapperOpacity} />
+      {visible.map(({ key, cassette }) => (
+        <CarouselTape key={key} itemKey={key} cassette={cassette} poses={poses} pointer={pointer} wrapperOpacity={wrapperOpacity} />
       ))}
       {flight && <FlightTape key={flight.cassette.id + flight.t0} {...flight} onDone={() => setFlight(null)} />}
     </>
@@ -191,13 +195,13 @@ function ShadowCaster() {
   )
 }
 
-function CarouselTape({ itemKey, poses, pointer, wrapperOpacity }: {
+function CarouselTape({ itemKey, cassette, poses, pointer, wrapperOpacity }: {
   itemKey: string
+  cassette: Cassette
   poses: React.MutableRefObject<Map<string, Pose & { cassette: Cassette; insertTarget: boolean }>>
   pointer: React.MutableRefObject<{ x: number; y: number }>
   wrapperOpacity: React.MutableRefObject<number>
 }) {
-  const [cassette] = useState(() => carouselItems.get(itemKey)!.cassette)
   const look = useGenreLook(cassette)
   const group = useRef<THREE.Group>(null)
   const tilt = useRef<THREE.Group>(null)
@@ -233,7 +237,8 @@ function CarouselTape({ itemKey, poses, pointer, wrapperOpacity }: {
   return (
     <group ref={group}>
       <group ref={tilt}>
-        <TapeModel look={look} variant="genre" reelSpeed={0} opacityRef={opacity} />
+        {/* progress 0: a fresh tape, all wound on one reel (as it lands in the bay) */}
+        <TapeModel look={look} variant="genre" progress={0} reelSpeed={0} opacityRef={opacity} />
         <group ref={caster}><ShadowCaster /></group>
       </group>
     </group>
@@ -259,7 +264,9 @@ function FlightTape({ cassette, from, t0, onDone }: { cassette: Cassette; from: 
       ? { px: r.left + r.width / 2, py: r.top + r.height / 2, s: r.width / (ppm * TAPE_W) }
       : { px: from.px, py: from.py, s: from.s }
     const now = performance.now() / 1000
-    const k = easeOut(THREE.MathUtils.clamp((now - t0) / FLIGHT_S, 0, 1))
+    // Dev: `window.__flightSlowmo = 10` to inspect the flight frame by frame.
+    const slow = import.meta.env.DEV ? Number((window as unknown as { __flightSlowmo?: number }).__flightSlowmo ?? 1) : 1
+    const k = easeOut(THREE.MathUtils.clamp((now - t0) / (FLIGHT_S * slow), 0, 1))
     const px = THREE.MathUtils.lerp(from.px, to.px, k)
     const py = THREE.MathUtils.lerp(from.py, to.py, k)
     const s = THREE.MathUtils.lerp(from.s, to.s, k)
@@ -273,7 +280,8 @@ function FlightTape({ cassette, from, t0, onDone }: { cassette: Cassette; from: 
       setTapes3d({ landed: true })
     }
     // Hand-off: the bay canvas draws the same pixels; drop this copy once it has.
-    if (landedAt.current !== null && (getTapes3d().bayVisible || now - landedAt.current > LANDING_TIMEOUT_S)) {
+    const keep = import.meta.env.DEV && (window as unknown as { __keepFlight?: boolean }).__keepFlight
+    if (!keep && landedAt.current !== null && (getTapes3d().bayVisible || now - landedAt.current > LANDING_TIMEOUT_S)) {
       g.visible = false
       onDone()
     }
@@ -281,7 +289,7 @@ function FlightTape({ cassette, from, t0, onDone }: { cassette: Cassette; from: 
 
   return (
     <group ref={group}>
-      <TapeModel look={look} variant="genre" reelSpeed={0} />
+      <TapeModel look={look} variant="genre" progress={0} reelSpeed={0} />
     </group>
   )
 }

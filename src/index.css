@@ -2010,6 +2010,17 @@ input[type='range'] {
   top: 11px;
   z-index: 2;
 }
+.np-cassette-in-bay--3d {
+  /* Same box the 2D body occupies (--ch 220px × 550/342); BayTape3D fills it. */
+  width: 354px;
+  height: 220px;
+}
+.bay-tape-3d {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
 .np-cassette-in-bay .cassette-body {
   /* 220px matches np-back-tape height in the player's native coordinate space.
      The parent .np-player-wrapper already applies scale(--player-scale),

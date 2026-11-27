@@ -1,6 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useMemo, useState } from 'react'
+import { Component, Suspense, lazy, useEffect, useLayoutEffect, useRef, useMemo, useState } from 'react'
+import type { ReactNode } from 'react'
 import { motion, useMotionValue, useTransform, animate } from 'framer-motion'
 import { usePlayerStore } from '../store/playerStore'
+import { useMusicStore } from '../store/musicStore'
 import { getMusicKitInstance, playQueueFrom } from '../services/appleMusic'
 import { buildNormalizer } from '../services/featureNormalize'
 import { useVUMeter } from '../hooks/useVUMeter'
@@ -15,6 +17,21 @@ import type { AudioQuality } from '../types/music'
 import * as A from '../assets/player/playerAssets'
 import logoUrl from '../assets/misc/logo.svg'
 import { CassetteTapeBody } from './CassetteTapeBody'
+import { setTapes3d, useTapes3d } from '../lib/tapes3d'
+
+// The inserted tape in 3D (lazy; only used when the 3D carousel is on — it
+// flies the tape in and hands off to this canvas). 2D body on failure.
+const BayTape3D = lazy(() => import('./BayTape3D'))
+
+class BayBoundary extends Component<{ children: ReactNode; fallback: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  componentDidCatch(err: unknown) {
+    console.warn('[CassettePlayer] 3D bay tape unavailable, using 2D:', err)
+    setTapes3d({ bayVisible: true }) // let the flight copy go
+  }
+  render() { return this.state.failed ? this.props.fallback : this.props.children }
+}
 import { TrackDisplay } from './TrackDisplay'
 
 // dB meter tick positions: y offset relative to db frame top (frame is at player y=45)
@@ -262,6 +279,10 @@ export function CassettePlayer() {
   }
 
   const insertSourceRect = usePlayerStore((s) => s.insertSourceRect)
+  const tapes3d = useTapes3d((s) => s.enabled)
+  // 3D bay shows the inserted tape, or (hidden, pre-warming) the selected one.
+  const selectedCassette = useMusicStore((s) => s.cassettes[s.selectedCassetteIndex])
+  const bayCassette = currentCassette ?? selectedCassette
   const bayRef = useRef<HTMLDivElement>(null)
   const bayX = useMotionValue(0)
   const bayY = useMotionValue(0)
@@ -516,8 +537,24 @@ export function CassettePlayer() {
 
         <img src={A.imgBackTape} alt="" className="np-back-tape" />
 
-        {/* In-bay cassette — FLIP animates from carousel position via Framer Motion values */}
-        {isInserted && currentCassette && (
+        {/* In-bay cassette. 3D: the carousel canvas flies the tape in and hands
+            off to this canvas (no CSS FLIP). 2D: FLIP from the carousel position
+            via Framer Motion values. */}
+        {tapes3d && bayCassette && (
+          // Mounted (hidden) before insert so its canvas is warm — see BayTape3D.
+          <div className="np-cassette-in-bay np-cassette-in-bay--3d" style={{ visibility: isInserted ? 'visible' : 'hidden' }}>
+            <BayBoundary fallback={
+              <div className="cassette-body cassette-body--new">
+                <CassetteTapeBody cassette={bayCassette} reelSpeed={reelSpeed} />
+              </div>
+            }>
+              <Suspense fallback={null}>
+                <BayTape3D cassette={bayCassette} reelSpeed={reelSpeed} active={isInserted} />
+              </Suspense>
+            </BayBoundary>
+          </div>
+        )}
+        {!tapes3d && isInserted && currentCassette && (
           <motion.div ref={bayRef} className="np-cassette-in-bay" style={{ x: bayX, y: bayY, scale: bayScale, rotateX: bayRotateX, transformPerspective: 800 }}>
             <div className="cassette-body cassette-body--new">
               <CassetteTapeBody cassette={currentCassette} reelSpeed={reelSpeed} />
