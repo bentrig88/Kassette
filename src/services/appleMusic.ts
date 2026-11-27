@@ -402,6 +402,24 @@ export function rebuildQueue(input: QueueRebuildInput): { queue: Track[]; curren
   }
 }
 
+// MusicKit is only ever handed this many tracks at a time.
+const WINDOW = 20
+
+/** The ids playQueueFrom(tracks, startIndex) would load (tracks without a cached MediaItem are skipped). */
+export function queueWindowIds(tracks: Track[], startIndex: number): string[] {
+  return tracks.slice(startIndex, startIndex + WINDOW).filter((t) => rawItemCache.has(t.id)).map((t) => t.id)
+}
+
+/**
+ * True when MusicKit's remaining window (`actualIds`, from the now-playing item
+ * on) plays in the order our queue intends (`expectedIds`, from the intended
+ * track on). A shorter window that matches is in sync — the window-end
+ * 'completed' handler continues from our queue.
+ */
+export function windowInSync(actualIds: string[], expectedIds: string[]): boolean {
+  return actualIds.length > 0 && actualIds.every((id, i) => id === expectedIds[i])
+}
+
 /**
  * Loads a window of sorted tracks into MusicKit starting at startIndex,
  * then stops and plays. This keeps MusicKit's queue in sync with our sorted
@@ -416,7 +434,7 @@ export async function playQueueFrom(tracks: Track[], startIndex: number): Promis
   usePlayerStore.getState().setQueueDirty(false)
   const music = getMusicKitInstance()
   const items = tracks
-    .slice(startIndex, startIndex + 20)
+    .slice(startIndex, startIndex + WINDOW)
     .map((t) => rawItemCache.get(t.id))
     .filter((item): item is MusicKit.MediaItem => item !== undefined)
   if (items.length === 0) return false
