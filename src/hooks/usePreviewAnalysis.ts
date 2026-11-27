@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { usePlayerStore } from '../store/playerStore'
-import { fetchPreviewUrls } from '../services/appleMusic'
+import { fetchPreviewUrls, noPreviewReason } from '../services/appleMusic'
 import { analyzeAudioBuffer } from '../services/analysisClient'
 import { getFeatures, setFeatures, makeTombstone } from '../services/featureCache'
 import { getSharedAudioContext, beginAnalysis, endAnalysis } from '../lib/analysisShared'
@@ -42,18 +42,21 @@ export function usePreviewAnalysis(tracks: Track[]) {
       if (cancelled || uncached.length === 0) return
 
       // Fetch preview URLs for uncached tracks
-      const previewMap = await fetchPreviewUrls(uncached)
+      const lookup = await fetchPreviewUrls(uncached)
       if (cancelled) return
 
       const audioCtx = getSharedAudioContext()
 
       await mapPool(uncached, CONCURRENCY, async (track) => {
-        const url = previewMap.get(track.id)
+        const url = lookup.urls.get(track.id)
         if (!url) {
-          // No catalog entry / no preview clip — permanently unanalyzable.
-          // Tombstone it so it stops counting toward "N/M analyzed" and is
-          // never retried. (Transient fetch/decode errors below stay retryable.)
-          const tomb = makeTombstone(track.id)
+          // No catalog entry / no preview clip — tombstone it so it stops
+          // counting toward "N/M analyzed" and isn't retried (until its TTL).
+          // Only when the catalog ANSWERED: a failed lookup (offline, 429,
+          // expired token) stays retryable, like fetch/decode errors below.
+          const reason = noPreviewReason(track, lookup)
+          if (!reason) return
+          const tomb = makeTombstone(track.id, reason)
           await setFeatures(tomb).catch(() => {})
           addFeatures(tomb)
           return

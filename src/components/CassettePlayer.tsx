@@ -3,8 +3,8 @@ import type { ReactNode } from 'react'
 import { motion, useMotionValue, useTransform, animate } from 'framer-motion'
 import { usePlayerStore } from '../store/playerStore'
 import { useMusicStore } from '../store/musicStore'
-import { getMusicKitInstance, playQueueFrom } from '../services/appleMusic'
-import { buildNormalizer } from '../services/featureNormalize'
+import { getMusicKitInstance, playQueueFrom, queueWindowIds, windowInSync } from '../services/appleMusic'
+import { getNormalizer } from '../services/featureNormalize'
 import { useVUMeter } from '../hooks/useVUMeter'
 import { useAudioFilter } from '../hooks/useAudioFilter'
 import { useRewindSFX } from '../hooks/useRewindSFX'
@@ -114,10 +114,12 @@ export function CassettePlayer() {
       const q = queuedTracksRef.current.length > 0 ? queuedTracksRef.current : (currentCassetteRef.current?.tracks ?? [])
 
       // Boundary re-sync: the queue was re-sorted mid-playback, so MusicKit
-      // just auto-advanced along its STALE window. If it started a different
-      // track than our sorted queue intends, re-issue the window from the
-      // fresh queue (the stale track plays only for a beat — the least
-      // disruptive point to correct, vs. interrupting mid-track).
+      // just auto-advanced along its STALE window. Unless the rest of that
+      // window (from the track that just started) plays in exactly the order
+      // our queue intends, re-issue it from the fresh queue — the least
+      // disruptive point to correct, vs. interrupting mid-track. Comparing the
+      // whole window, not just the track that started: when the re-sort left
+      // the next track unchanged, the window's later tracks were still stale.
       // playQueueFrom clears the flag, so manual next/prev/play (which already
       // re-issue the window) never trip this path.
       const store = usePlayerStore.getState()
@@ -125,14 +127,20 @@ export function CassettePlayer() {
         store.setQueueDirty(false)
         const intendedIdx = currentTrackIndexRef.current + 1
         const intended = q[intendedIdx]
-        if (intended && nowId && intended.id !== nowId) {
-          setCurrentTrackIndex(intendedIdx)
-          setCurrentTime(0)
-          playQueueFrom(q, intendedIdx).catch(() => {})
-          return
+        if (intended && nowId) {
+          const items = music.queue.items
+          const at = items.findIndex((it) => it.id === nowId)
+          const actual = at >= 0 ? items.slice(at).map((it) => it.id) : []
+          if (!windowInSync(actual, queueWindowIds(q, intendedIdx))) {
+            setCurrentTrackIndex(intendedIdx)
+            setCurrentTime(0)
+            playQueueFrom(q, intendedIdx).catch(() => {})
+            return // the re-issued window's first track is marked played when it starts
+          }
         }
       }
 
+      if (nowId) store.markPlayed(nowId)
       const idx = nowId ? q.findIndex((t) => t.id === nowId) : -1
       // Not found (e.g. the playing track was filtered out of a rebuilt queue
       // mid-play): keep the previous index rather than jumping the LCD to 0.
@@ -346,22 +354,31 @@ export function CassettePlayer() {
     } catch {/* MusicKit not configured yet */}
   }
 
-  // Snap sliders to current track's features (library-relative) on track change.
-  // Suppressed while stopped: a stopped-state "now" change comes from the user
-  // re-filtering (sliders/subgenres rebuild the queue in PlaylistController) —
-  // snapping would overwrite the very slider values they just set.
+  // Snap sliders to current track's features (library-relative) once per
+  // track, when it first plays. Suppressed while stopped: a stopped-state
+  // "now" change comes from the user re-filtering (sliders/subgenres rebuild
+  // the queue in PlaylistController) — snapping would overwrite the very slider
+  // values they just set. Keyed on playbackState too, so the snap that was
+  // suppressed while stopped happens once playback starts — the first track
+  // after insert (selected while stopped) used to never snap.
   // snapFilters clears the touched flags: a snapped position is information
   // about the playing track, not a user-set target.
+  const snappedForRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!isInserted) snappedForRef.current = null
+  }, [isInserted])
   useEffect(() => {
     if (!currentTrack) return
     const store = usePlayerStore.getState()
     if (store.playbackState === 'stopped') return
+    if (snappedForRef.current === currentTrack.id) return // once per track (pause/resume don't re-snap)
+    snappedForRef.current = currentTrack.id
     const f = store.featuresMap.get(currentTrack.id)
     if (!f || f.unanalyzable) return
-    const n = buildNormalizer(store.featuresMap).normalize(f)
+    const n = getNormalizer(store.featuresMap).normalize(f)
     store.snapFilters(n.pace, n.energy, n.mood)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentTrack?.id])
+  }, [currentTrack?.id, playbackState])
 
   const progress = duration > 0 ? currentTime / duration : 0
 

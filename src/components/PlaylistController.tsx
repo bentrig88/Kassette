@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react'
 import { usePlayerStore } from '../store/playerStore'
-import { sortTracksByFilters, shuffleTracks } from '../services/appleMusic'
-import { buildNormalizer } from '../services/featureNormalize'
+import { sortTracksByFilters, shuffleTracks, rebuildQueue } from '../services/appleMusic'
+import { getNormalizer } from '../services/featureNormalize'
 import { SubgenreSelect } from './SubgenreSelect'
 import type { Track } from '../types/music'
 
@@ -77,7 +77,7 @@ export function PlaylistController() {
     setShuffledPool(shuffleTracks(currentCassette?.tracks ?? []))
   }
 
-  // Rebuild the upcoming queue from the full base queue (minus already-played),
+  // Rebuild the upcoming queue from the full base queue (minus already-heard),
   // optionally restricted to the selected subgenres (ANY match), then sorted by
   // the sliders. Basing on baseQueue (not the current, possibly-filtered queue)
   // lets clearing the selection restore everything.
@@ -89,16 +89,6 @@ export function PlaylistController() {
       const s = usePlayerStore.getState()
       if (!s.isInserted) return
 
-      // When nothing is playing, ANY filter change (sliders or subgenres)
-      // rebuilds the WHOLE queue — including the "now" track — so the NOW
-      // display reflects the new filters; otherwise the current track is
-      // preserved and only the upcoming list changes. (The slider auto-snap in
-      // CassettePlayer is suppressed while stopped so this rebuild can't yank
-      // the sliders back out of the user's hands.)
-      const rebuild = s.playbackState === 'stopped'
-      const played = rebuild ? [] : s.queuedTracks.slice(0, s.currentTrackIndex + 1)
-      const playedIds = new Set(played.map((t) => t.id))
-
       // Subgenre filter searches the FULL cassette via the per-insert shuffled
       // pool (so niche subgenres beyond the shuffled 100-track queue still
       // surface their tracks, in mixtape order). "All" uses the fresh 100-track
@@ -108,22 +98,31 @@ export function PlaylistController() {
         : (s.baseQueue.length > 0 ? s.baseQueue : (s.currentCassette?.tracks ?? []))
       if (pool.length === 0) return
 
-      let candidates = pool.filter((t) => !playedIds.has(t.id))
-      if (subs.length > 0) candidates = candidates.filter((t) => t.genreNames.some((g) => subs.includes(g)))
-      const sortedUpcoming = sortTracksByFilters(candidates, s.featuresMap, tempo, energy, mood, buildNormalizer(s.featuresMap), s.touchedFilters)
-      s.setQueuedTracks([...played, ...sortedUpcoming])
-
-      if (rebuild) {
-        // Re-point to the new first track; the next Play re-syncs MusicKit's queue
-        // via playQueueFrom (see CassettePlayer.handlePlay), which is the proven
-        // setQueue-then-play path.
-        s.setCurrentTrackIndex(0)
-      } else {
-        // Re-sorted while MusicKit is mid-playback: its internal window still
-        // holds the old order. Flag it; the next track boundary re-issues the
-        // window from the fresh queue (see onNowPlayingChange in CassettePlayer).
-        s.setQueueDirty(true)
-      }
+      // Before anything has played, ANY filter change rebuilds the WHOLE queue
+      // — including NOW — so the NOW display reflects the new filters (the
+      // slider auto-snap is suppressed while stopped, so this can't yank the
+      // sliders out of the user's hands). After that, the listening history
+      // and the current track are kept, and heard tracks never come back.
+      const norm = getNormalizer(s.featuresMap)
+      const { queue, currentTrackIndex: idx, rebuiltNow } = rebuildQueue({
+        queuedTracks: s.queuedTracks,
+        currentTrackIndex: s.currentTrackIndex,
+        playedIds: s.playedIds,
+        playbackState: s.playbackState,
+        pool,
+        subgenres: subs,
+        sort: (candidates) => sortTracksByFilters(candidates, s.featuresMap, tempo, energy, mood, norm, s.touchedFilters),
+      })
+      s.setQueuedTracks(queue)
+      // Rebuilt: re-point to the new first track (the next Play re-syncs
+      // MusicKit via playQueueFrom). Kept: the history may have shrunk (unheard
+      // tracks went back into the candidates), so the current index moves too.
+      s.setCurrentTrackIndex(idx)
+      // Re-sorted after playback started: MusicKit's internal window still
+      // holds the old order. Flag it; the next track boundary re-issues the
+      // window from the fresh queue (see onNowPlayingChange in CassettePlayer).
+      // Harmless while stopped: the next Play's playQueueFrom clears it.
+      if (!rebuiltNow) s.setQueueDirty(true)
     },
     [],
   )
@@ -172,7 +171,10 @@ export function PlaylistController() {
   // Also require ≥5 REAL analyses library-wide so the percentile normalizer
   // can actually rank (with ≤1 it returns a flat 50 and the sliders do nothing).
   const analyzedCount = usePlayerStore((s) => s.analyzedCount)
-  const enoughData = analyzedUpcoming >= Math.min(5, analyzableUpcoming) && analyzedCount >= 5
+  // Unlock threshold — also the "N/M ready" denominator, so the counter shows
+  // what the unlock actually waits for.
+  const unlockAt = Math.min(5, analyzableUpcoming)
+  const enoughData = analyzedUpcoming >= unlockAt && analyzedCount >= 5
   // Whole tape has no preview clips — filtering can never work; say so.
   const noPreviews = upcoming.length > 0 && analyzableUpcoming === 0
   const disabled = !isInserted || !enoughData || noPreviews
@@ -188,7 +190,7 @@ export function PlaylistController() {
               : !enoughData
                 ? (analyzedCount < 5
                     ? 'Analyzing your library…'
-                    : `Analyzing your tape… ${analyzedUpcoming}/${Math.min(analyzableUpcoming, 20)} tracks ready`)
+                    : `Analyzing your tape… ${analyzedUpcoming}/${unlockAt} tracks ready`)
                 : analyzedUpcoming > 0 ? `${analyzedUpcoming} upcoming tracks analyzed` : '')}
           </span>
         </div>

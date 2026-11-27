@@ -1,6 +1,7 @@
 import { GENRES, GENRE_KEYWORDS, GENRE_COLORS } from '../types/music'
-import type { Genre, Cassette, Track } from '../types/music'
-import { buildNormalizer } from './featureNormalize'
+import type { Genre, Cassette, Track, PlaybackState } from '../types/music'
+import { getNormalizer } from './featureNormalize'
+import type { UnanalyzableReason } from './featureCache'
 import { mapPool } from '../lib/mapPool'
 import { usePlayerStore } from '../store/playerStore'
 
@@ -163,36 +164,72 @@ function mapMediaItemToTrack(item: MusicKit.MediaItem): Track {
   }
 }
 
+export interface PreviewLookup {
+  /** libraryTrackId → preview URL */
+  urls: Map<string, string>
+  /**
+   * Library ids whose catalog request SUCCEEDED. Only these can be tombstoned
+   * when they have no URL — a failed request (offline, 429, 5xx, expired
+   * token) says nothing about the track and must stay retryable.
+   */
+  answered: Set<string>
+}
+
 /**
  * Fetches 30-second preview URLs from the Apple Music catalog for a batch of tracks.
- * Returns a map of libraryTrackId → previewUrl.
  * Preview audio is unencrypted and can be decoded offline for BPM/energy/mood analysis.
+ * Each 300-id request is retried once after a short backoff.
  */
-export async function fetchPreviewUrls(tracks: Track[]): Promise<Map<string, string>> {
+export async function fetchPreviewUrls(tracks: Track[]): Promise<PreviewLookup> {
+  const urls = new Map<string, string>()
+  const answered = new Set<string>()
+  const withCatalog = tracks.filter((t) => t.catalogId)
+  if (withCatalog.length === 0) return { urls, answered }
+
   const music = getMusicKitInstance()
   const storefront: string = (music as unknown as { storefrontId?: string }).storefrontId ?? 'us'
-  const withCatalog = tracks.filter((t) => t.catalogId)
-  const result = new Map<string, string>()
-  if (withCatalog.length === 0) return result
 
-  const catalogToLibrary = new Map<string, string>()
-  for (const t of withCatalog) catalogToLibrary.set(t.catalogId!, t.id)
+  // Several library entries can point at the same catalog song.
+  const catalogToLibrary = new Map<string, string[]>()
+  for (const t of withCatalog) {
+    const ids = catalogToLibrary.get(t.catalogId!)
+    if (ids) ids.push(t.id)
+    else catalogToLibrary.set(t.catalogId!, [t.id])
+  }
 
   const CHUNK = 300
   for (let i = 0; i < withCatalog.length; i += CHUNK) {
     const chunk = withCatalog.slice(i, i + CHUNK)
     const ids = chunk.map((t) => t.catalogId!).join(',')
+    const request = () => music.api.music(`/v1/catalog/${storefront}/songs`, { ids })
+    let res: Awaited<ReturnType<typeof request>>
     try {
-      const res = await music.api.music(`/v1/catalog/${storefront}/songs`, { ids })
-      for (const song of (res.data.data ?? []) as { id: string; attributes: { previews?: { url: string }[] } }[]) {
-        const url = song.attributes.previews?.[0]?.url
-        if (!url) continue
-        const libraryId = catalogToLibrary.get(song.id)
-        if (libraryId) result.set(libraryId, url)
+      res = await request()
+    } catch {
+      try {
+        await new Promise((r) => setTimeout(r, 1000))
+        res = await request()
+      } catch {
+        continue // unanswered: these tracks stay retryable, never tombstoned
       }
-    } catch {/* skip chunk on error */}
+    }
+    for (const t of chunk) answered.add(t.id)
+    for (const song of (res.data.data ?? []) as { id: string; attributes: { previews?: { url: string }[] } }[]) {
+      const url = song.attributes.previews?.[0]?.url
+      if (!url) continue
+      for (const libraryId of catalogToLibrary.get(song.id) ?? []) urls.set(libraryId, url)
+    }
   }
-  return result
+  return { urls, answered }
+}
+
+/**
+ * Why a track has no preview URL after a lookup, or null when the lookup
+ * didn't answer for it (retry later; do NOT tombstone).
+ */
+export function noPreviewReason(track: Track, lookup: PreviewLookup): UnanalyzableReason | null {
+  if (!track.catalogId) return 'no-catalog'
+  return lookup.answered.has(track.id) ? 'no-preview' : null
 }
 
 function matchesGenre(lowerGenres: string[], genre: Genre): boolean {
@@ -300,7 +337,7 @@ export function sortTracksByFilters(
 
   // Precompute each analyzed track's target-distance score once (the
   // comparator stays O(1) per pair).
-  const norm = normalizer ?? buildNormalizer(featuresMap)
+  const norm = normalizer ?? getNormalizer(featuresMap)
   const score = new Map<string, number>()
   for (const t of analyzed) {
     const f = featuresMap.get(t.id)!
@@ -319,6 +356,70 @@ export function sortTracksByFilters(
   return [...analyzed, ...unanalyzed]
 }
 
+export interface QueueRebuildInput {
+  queuedTracks: Track[]
+  currentTrackIndex: number
+  /** Ids that have actually started playing since the tape was inserted. */
+  playedIds: ReadonlySet<string>
+  playbackState: PlaybackState
+  /** Candidate pool (baseQueue for "All", the shuffled full tape for subgenres). */
+  pool: Track[]
+  /** Selected subgenres; empty = All. */
+  subgenres: string[]
+  /** Orders the upcoming candidates (the slider sort). */
+  sort: (candidates: Track[]) => Track[]
+}
+
+/**
+ * Rebuilds the queue after a filter change (slider or subgenre).
+ *
+ * Before anything has played (stopped AND no track started since insert) the
+ * WHOLE queue is rebuilt, so NOW follows the filters. Otherwise the queue keeps
+ * the listening history — the tracks before the current one that were actually
+ * heard, plus the current track — and only the upcoming list is re-sorted, with
+ * every heard track excluded. "Stopped" alone isn't enough: STOP mid-tape (and
+ * the brief stop at each 20-track window end) used to restart the tape from
+ * scratch and bring heard tracks back.
+ *
+ * Tracks that sat before the current index without being heard (skipped over
+ * by a re-sync jump) go back into the candidates.
+ */
+export function rebuildQueue(input: QueueRebuildInput): { queue: Track[]; currentTrackIndex: number; rebuiltNow: boolean } {
+  const { queuedTracks, currentTrackIndex, playedIds, playbackState, pool, subgenres, sort } = input
+  const rebuiltNow = playbackState === 'stopped' && playedIds.size === 0
+  const current = rebuiltNow ? undefined : queuedTracks[currentTrackIndex]
+  const history = rebuiltNow
+    ? []
+    : queuedTracks.slice(0, currentTrackIndex + 1).filter((t) => playedIds.has(t.id) || t.id === current?.id)
+  const exclude = new Set<string>(playedIds)
+  for (const t of history) exclude.add(t.id)
+  let candidates = pool.filter((t) => !exclude.has(t.id))
+  if (subgenres.length > 0) candidates = candidates.filter((t) => t.genreNames.some((g) => subgenres.includes(g)))
+  return {
+    queue: [...history, ...sort(candidates)],
+    currentTrackIndex: Math.max(0, history.length - 1),
+    rebuiltNow,
+  }
+}
+
+// MusicKit is only ever handed this many tracks at a time.
+const WINDOW = 20
+
+/** The ids playQueueFrom(tracks, startIndex) would load (tracks without a cached MediaItem are skipped). */
+export function queueWindowIds(tracks: Track[], startIndex: number): string[] {
+  return tracks.slice(startIndex, startIndex + WINDOW).filter((t) => rawItemCache.has(t.id)).map((t) => t.id)
+}
+
+/**
+ * True when MusicKit's remaining window (`actualIds`, from the now-playing item
+ * on) plays in the order our queue intends (`expectedIds`, from the intended
+ * track on). A shorter window that matches is in sync — the window-end
+ * 'completed' handler continues from our queue.
+ */
+export function windowInSync(actualIds: string[], expectedIds: string[]): boolean {
+  return actualIds.length > 0 && actualIds.every((id, i) => id === expectedIds[i])
+}
+
 /**
  * Loads a window of sorted tracks into MusicKit starting at startIndex,
  * then stops and plays. This keeps MusicKit's queue in sync with our sorted
@@ -333,7 +434,7 @@ export async function playQueueFrom(tracks: Track[], startIndex: number): Promis
   usePlayerStore.getState().setQueueDirty(false)
   const music = getMusicKitInstance()
   const items = tracks
-    .slice(startIndex, startIndex + 20)
+    .slice(startIndex, startIndex + WINDOW)
     .map((t) => rawItemCache.get(t.id))
     .filter((item): item is MusicKit.MediaItem => item !== undefined)
   if (items.length === 0) return false

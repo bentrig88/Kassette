@@ -13,7 +13,7 @@ import {
 } from './services/appleMusic'
 import { loadLibrarySnapshot, saveLibrarySnapshot, clearLibrarySnapshot } from './services/libraryCache'
 import { backgroundForGenre } from './assets/background/genreBackgrounds'
-import { getAllFeatures } from './services/featureCache'
+import { loadSessionFeatures } from './services/featureCache'
 import { useBackgroundAnalysis } from './hooks/useBackgroundAnalysis'
 import { AuthScreen } from './components/AuthScreen'
 import { AuthIntro } from './components/AuthIntro'
@@ -75,11 +75,15 @@ export default function App() {
     }
     tryRestore()
 
-    getAllFeatures().then((cached) => {
-      if (cached.size > 0) {
-        bulkAddFeatures([...cached.values()])
-        console.log(`[Kassette] Loaded ${cached.size} cached track features from IndexedDB`)
+    // Stale tombstones (no reason = written by the old rule, which tombstoned
+    // whole chunks on a failed catalog request; or older than the TTL) are
+    // deleted here so both analysis passes retry them.
+    loadSessionFeatures().then(({ features, retried }) => {
+      if (features.length > 0) {
+        bulkAddFeatures(features)
+        console.log(`[Kassette] Loaded ${features.length} cached track features from IndexedDB`)
       }
+      if (retried > 0) console.log(`[Kassette] Retrying ${retried} stale "no preview" tombstones`)
     }).catch(() => {/* IndexedDB not available */})
   }, [setAuthenticated, bulkAddFeatures])
 

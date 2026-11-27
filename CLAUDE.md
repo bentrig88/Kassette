@@ -29,14 +29,14 @@ src/
     music.ts            App types: Genre, Cassette, Track, PlaybackState, AudioQuality
   store/
     musicStore.ts       Auth state, cassettes array, selected carousel index, loading
-    playerStore.ts      Playback state, inserted cassette, queuedTracks, baseQueue, queueDirty, volume, quality, filter sliders + touchedFilters (persisted: volume + sliders)
+    playerStore.ts      Playback state, inserted cassette, queuedTracks, baseQueue, queueDirty, volume, quality, filter sliders + touchedFilters, playedIds listening history (persisted: volume only)
   services/
     appleMusic.ts       MusicKit configure/auth, parallel library fetch, cassette builder, queue loader, sortTracksByFilters (target-based)
     libraryCache.ts     IndexedDB library snapshot (kassette-library) — instant startup + background revalidation
     audioAnalysis.ts    analyzePCM() — Essentia.js (WASM) extraction of 7 raw components: RhythmExtractor2013, Loudness, OnsetRate, DynamicComplexity, SpectralCentroidTime, KeyExtractor, Danceability; runs in the worker
     analysisClient.ts   Main-thread DSP worker POOL (round-robin, up to 4 workers): resample (44.1kHz mono) + RPC → analyzeAudioBuffer()
-    featureCache.ts     IndexedDB cache (kassette-features v8, raw component signals); connection cached module-level; getAllKeys() for bulk existence check
-    featureNormalize.ts buildNormalizer() — per-component library percentiles, composed into pace/energy/mood via exported ENERGY_WEIGHTS/MOOD_WEIGHTS
+    featureCache.ts     IndexedDB cache (kassette-features v8, raw component signals); connection cached module-level; getAllKeys() for bulk existence check; loadSessionFeatures() startup load + stale-tombstone sweep
+    featureNormalize.ts getNormalizer() (memoised buildNormalizer) — per-component library percentiles, composed into pace/energy/mood via exported ENERGY_WEIGHTS/MOOD_WEIGHTS
   workers/
     analysis.worker.ts  Analysis worker (one instance per pool slot): runs analyzePCM off the main thread
   lib/
@@ -47,7 +47,7 @@ src/
     useVUMeter.ts       Simulated animated VU meter bars
     useAudioFilter.ts   Web Audio low-pass filter for tape quality simulation
     usePreviewAnalysis.ts   Analyzes the active queue's previews (concurrency pool)
-    useBackgroundAnalysis.ts Analyzes the rest of the library after a 10s delay; uses getAllKeys() bulk check
+    useBackgroundAnalysis.ts Analyzes the rest of the library after a 10s delay; uses getAllKeys() bulk check; restarts when the track list changes
     useAssetPreloader.ts    Preloads all UI images in parallel; returns { progress: 0–1, done }
     useRewindSFX.ts     SFX chain for fast-backward (start → loop → end)
     useButtonSFX.ts     One-shot SFX for transport button presses (reg + eject variants)
@@ -230,9 +230,9 @@ Apple Music API does **not** expose audio features to developers (400 error on t
    - **centroidHz**: `SpectralCentroidTime` — brightness
    - **modeScore**: `KeyExtractor` → 0–1 (major → 0.5+0.5·strength, minor → 0.5−0.5·strength)
    - **danceability**: `Danceability` — groove/pulse strength; its `dfa` output is a WASM vector — `.delete()`d
-   Full-chain cost (spike-measured, 10s clip): 650 ms multifeature / 205 ms degara — the component algorithms are nearly free next to rhythm extraction.
+   Measured per 30 s clip (2026-11-27 audit): ~1.83 s multifeature / ~0.57 s degara end to end. The six component algorithms cost ~300 ms together (OnsetRate 157 ms, KeyExtractor 71 ms) — more than degara's rhythm step (271 ms), so they are NOT free.
 4. Results cached in IndexedDB (`kassette-features`, **v8** — bumped for component-based features; connection cached as a module-level promise) via `featureCache.ts`
-5. On startup, cached features are loaded via `getAllFeatures()` and bulk-loaded into `playerStore.featuresMap`
+5. On startup, cached features are loaded via `loadSessionFeatures()` (which first deletes stale tombstones — see Unanalyzable tombstones) and bulk-loaded into `playerStore.featuresMap`
 
 A round-robin **worker pool** (up to 4 workers, capped at `hardwareConcurrency - 1`) is owned by `analysisClient.ts`. Responses are correlated by an incrementing `reqId` shared across all workers via a global `pending` map. The concurrency pool (below) parallelizes network + decode + resample on the main thread; the worker pool parallelizes the heavy DSP so the UI never janks. A cross-pass `beginAnalysis`/`endAnalysis` gate in `lib/analysisShared.ts` prevents two passes from double-analyzing the same track simultaneously. Both passes share one long-lived `AudioContext` via `getSharedAudioContext()`.
 
@@ -242,16 +242,16 @@ Raw measurements have no meaningful absolute 0–100 mapping — a fixed constan
 - `energy = 0.45·P(loudness) + 0.30·P(onsetRate) + 0.25·P(dynamicComplexity)` — "drive/intensity": loud AND busy AND dynamically dense
 - `mood = 0.45·P(centroidHz) + 0.30·P(modeScore) + 0.25·P(danceability)` — brightness + major/minor + groove
 
-Weights are exported constants (`ENERGY_WEIGHTS`, `MOOD_WEIGHTS`) — **re-tuning them (or composing a future 4th slider from stored components) requires NO re-analysis**. The normalizer is cheap (one sort per component) and rebuilt as analysis fills in more tracks (memoized on `featuresMap` at call sites). Tombstoned entries are skipped. With ≤1 analyzed track, all metrics return a neutral 50.
+Weights are exported constants (`ENERGY_WEIGHTS`, `MOOD_WEIGHTS`) — **re-tuning them (or composing a future 4th slider from stored components) requires NO re-analysis**. The normalizer is rebuilt as analysis fills in more tracks, at most once per `featuresMap` identity: `getNormalizer(featuresMap)` (WeakMap memo; Float64Array sorts, ~3.9 ms at 10k tracks) is shared by the slider sort, the auto-snap, `TrackDisplay` and `LoadingScreen`. Tombstoned entries are skipped. With ≤1 analyzed track, all metrics return a neutral 50.
 
 ### Analysis Priority & Background Processing
 Both passes use a **bounded concurrency pool** (`lib/mapPool.ts`, `CONCURRENCY = 6`) — up to 6 clips fetched + decoded + analyzed in parallel. (Previously each pass was a sequential loop with an artificial per-track delay — 100ms active / 1s background — which made full-library coverage take 30+ minutes; the pool removes that.)
 - **Active cassette**: `usePreviewAnalysis(displayQueue)` analyzes the active queue. It **re-runs when the track SET changes** (keyed on the sorted track ids), NOT on reorder — so subgenre filtering triggers fresh analysis of the newly-eligible tracks (cancelling the in-flight run), while slider re-sorts don't restart it.
-- **All other tracks**: `useBackgroundAnalysis(allTracks)` starts after a 10s delay (so the active cassette gets priority) and analyzes the rest of the library, skipping already-cached entries.
+- **All other tracks**: `useBackgroundAnalysis(allTracks)` starts after a 10s delay (so the active cassette gets priority) and analyzes the rest of the library, skipping already-cached entries. It **restarts when the track list changes** (e.g. the cached library snapshot is replaced by a revalidated one), waiting only for whatever is left of the original 10 s; it used to run once per session behind a started-ref, so a revalidation cancelled it for good.
 Both cancel cleanly on unmount / queue change (a `cancelled` flag passed to `mapPool`'s `shouldStop`).
 
 ### Sorting Logic
-`sortTracksByFilters(tracks, featuresMap, tempo, energy, mood, normalizer?, touched?)` in `appleMusic.ts` (optional `normalizer` param avoids rebuilding it per slider tick):
+`sortTracksByFilters(tracks, featuresMap, tempo, energy, mood, normalizer?, touched?)` in `appleMusic.ts` (optional `normalizer` param; defaults to `getNormalizer(featuresMap)`):
 - Builds a `buildNormalizer` over `featuresMap` and precomputes each analyzed track's target-distance score once (comparator stays O(1) per pair).
 - Each slider (0–100) is a **target percentile**, and only participates once the USER has moved it (`touchedFilters` in playerStore). Score = Σ over touched dims of `|target − trackPercentile|`, lower = earlier. Untouched sliders express no preference; all-untouched preserves pool order verbatim.
 - **Pace** uses a confidence-shrunk percentile (`50 + (pace−50)·(0.4 + 0.6·bpmConfidence)`) so shaky BPM detections drift toward the middle instead of polluting extreme targets. Display (LCD BPM, snap) is unaffected.
@@ -266,28 +266,27 @@ Both cancel cleanly on unmount / queue change (a `cancelled` flag passed to `map
 - Keeps MusicKit's queue in sync with our sorted `queuedTracks` so auto-advance and manual skip both follow the correct order.
 
 ### Slider Auto-Snap
-When a new track starts, the three sliders automatically move to reflect that track's **library-relative percentile** (`pace`/`energy`/`mood`) position via `snapFilters`, which also **clears the `touchedFilters` flags** — a snapped position is information about the playing track, not a user-set target, so it never acts as a filter until the user moves a slider again. This does NOT re-trigger the sort. The snap only fires on track change (`currentTrack.id`), not when analysis data arrives mid-play, and skips tombstoned tracks. **Suppressed while `playbackState === 'stopped'`**: a stopped-state "now" change is caused by the user re-filtering (sliders/subgenres rebuild the queue), and snapping would overwrite the slider values they just set.
+When a new track starts, the three sliders automatically move to reflect that track's **library-relative percentile** (`pace`/`energy`/`mood`) position via `snapFilters`, which also **clears the `touchedFilters` flags** — a snapped position is information about the playing track, not a user-set target, so it never acts as a filter until the user moves a slider again. This does NOT re-trigger the sort. The snap fires **once per track, when it first plays** (keyed on `currentTrack.id` and `playbackState`; pause/resume don't re-snap), not when analysis data arrives mid-play, and skips tombstoned tracks. **Suppressed while `playbackState === 'stopped'`**: a stopped-state "now" change is caused by the user re-filtering (sliders/subgenres rebuild the queue), and snapping would overwrite the slider values they just set — the suppressed snap then happens when playback starts, so the first track after insert snaps on Play (it used to never snap).
 
 ### Sliders Disabled State
-If fewer than 5 analyzABLE upcoming tracks have analysis data (or fewer than 5 REAL analyses exist library-wide — `analyzedCount` excludes tombstones), the sliders are grayed out (`pointer-events: none`) with the message "Analyzing your tape… N/M tracks ready". Unanalyzable tombstones are excluded from both N and M. A tape whose upcoming tracks are ALL tombstoned shows "No previews available for this tape" and stays disabled. They unlock automatically as analysis progresses.
+If fewer than 5 analyzABLE upcoming tracks have analysis data (or fewer than 5 REAL analyses exist library-wide — `analyzedCount` excludes tombstones), the sliders are grayed out (`pointer-events: none`) with the message "Analyzing your tape… N/M tracks ready", where M is the unlock threshold (`min(5, analyzable upcoming)`). Unanalyzable tombstones are excluded from both N and M. A tape whose upcoming tracks are ALL tombstoned shows "No previews available for this tape" and stays disabled. They unlock automatically as analysis progresses.
 
 ### Unanalyzable tombstones
-Tracks with no `catalogId` / no preview URL get a cached tombstone (`TrackFeatures.unanalyzable: true`, zeroed sentinel fields — `makeTombstone` in `featureCache.ts`). Tombstones are excluded from: analysis retries, `buildNormalizer` distributions, sort scoring (treated as unanalyzed), `analyzedCount`, and the slider-unlock denominators. The LCD shows **NO PREVIEW** for them (vs **ANALYZING…** for pending tracks). Transient fetch/decode errors do NOT tombstone (they stay retryable).
+Tracks with no `catalogId` / no preview URL get a cached tombstone (`TrackFeatures.unanalyzable: true`, zeroed sentinel fields — `makeTombstone` in `featureCache.ts`). Tombstones are excluded from: analysis retries, `buildNormalizer` distributions, sort scoring (treated as unanalyzed), `analyzedCount`, and the slider-unlock denominators. The LCD shows **NO PREVIEW** for them (vs **ANALYZING…** for pending tracks). Tombstones are written **only when the catalog answered**: `fetchPreviewUrls` returns `{ urls, answered }` and retries each 300-id request once; a track whose lookup failed (offline, 429, 5xx, expired token) stays retryable, like fetch/decode errors (the old rule tombstoned a failed request's whole chunk permanently). Each tombstone carries `unanalyzableReason` (`'no-catalog'` / `'no-preview'`). On startup `loadSessionFeatures` deletes reason-less tombstones (written by the old rule) and ones older than `TOMBSTONE_TTL_MS` (30 days), so they are re-analyzed.
 
 ### Two-tier analysis speed
-The active-cassette pass uses RhythmExtractor2013 `multifeature` (most accurate, ~2s/clip, yields `bpmConfidence`); the background library pass uses `degara` (~4-5× faster, no confidence — the field is omitted, and absent means "treat as confident" in the sort). Method is threaded `analyzeAudioBuffer(id, buffer, method)` → worker message → `analyzePCM`.
+The active-cassette pass uses RhythmExtractor2013 `multifeature` (~1.8 s/clip, yields `bpmConfidence`); the background library pass uses `degara` (rhythm step ~5.7× faster, ~3.2× end to end; no confidence — the field is omitted, and absent means "treat as confident" in the sort). Method is threaded `analyzeAudioBuffer(id, buffer, method)` → worker message → `analyzePCM`.
 
 ### Session persistence
-`playerStore` uses zustand `persist` (localStorage key `kassette-player`), partialized to `volume` + the three slider values only. The library itself is snapshotted in IndexedDB (`kassette-library`, `libraryCache.ts`): startup renders cassettes instantly from the snapshot (raw MediaItems included — they carry setQueue's `cloudId`), then refetches in the background and swaps in the fresh library only if the ordered track ids changed. Sign-out clears the snapshot.
+`playerStore` uses zustand `persist` (localStorage key `kassette-player`), partialized to `volume` only (store `version: 1`; the migration drops the slider values older versions persisted — the touched flags were never persisted, so restored positions looked like filters and filtered nothing). Slider values reset to 50 on insert. The library itself is snapshotted in IndexedDB (`kassette-library`, `libraryCache.ts`): startup renders cassettes instantly from the snapshot (raw MediaItems included — they carry setQueue's `cloudId`), then refetches in the background and swaps in the fresh library only if the ordered track ids changed. Sign-out clears the snapshot.
 
 ### Track Display
 The CassettePlayer LCD screen shows `BPM / NRG / MOD` for the current (and next) track. **BPM is the actual detected tempo**; **NRG and MOD are the library-relative percentiles** (0–100) from the normalizer, not raw values.
 
 ### Known Limitations / Future Work
 - Mood is brightness + major/minor mode — a real musical signal, though still a heuristic proxy for valence (no trained model).
-- `RhythmExtractor2013` `multifeature` is CPU-heavy (~2s per 30s clip per worker); if full-library analysis feels too slow, switch the method to `'degara'` in `analyzePCM` (everything else identical).
+- `RhythmExtractor2013` `multifeature` is CPU-heavy (~2s per 30s clip per worker); if full-library analysis feels too slow, switch the method to `'degara'` in `analyzePCM` (everything else identical). The 2026-11-27 audit measured multifeature no more accurate than degara (75% vs 72% exact BPM on 36 known-tempo clips; both make octave errors on ~17%), and its confidence doesn't flag those errors — moving the active pass to degara is in Batch 2 of that audit.
 - **Essentia WASM objects are NOT garbage-collected** — every vector (`arrayToVector` result, and RhythmExtractor2013's `ticks`/`estimates`/`bpmIntervals` outputs) must be `.delete()`d or the WASM heap exhausts over a full-library run. `analyzePCM` does this in try/finally.
-- `bpmConfidence` (0–1) is stored per track but unused — available for a future de-weighting of low-confidence BPM in the sort.
 - The real-time `AnalyserNode` analysis path (`feedFrame`/`computeFeatures`/`useTrackAnalysis`) was dead code and has been **removed** — only the preview-clip worker path runs.
 - Sliders reset to track values on track change, which can conflict with user-set filters if user wants persistent filtering across tracks
 - Phase 3 will redesign the full UI
@@ -355,7 +354,7 @@ One `getAllKeys()` call (new `featureCache` export) replaces N serial `getFeatur
 `openDB()` caches the IDBDatabase promise at module level (reset to null on open error for retry), avoiding repeated open calls.
 
 ### `PlaylistController` imperitive state reads
-`applyAll` reads store state via `usePlayerStore.getState()` (empty dep array — stable callback), builds the normalizer once per call, and passes it as the optional 6th arg to `sortTracksByFilters`.
+`applyAll` reads store state via `usePlayerStore.getState()` (empty dep array — stable callback) and passes `getNormalizer(s.featuresMap)` as the optional 6th arg to `sortTracksByFilters`. (It used to call `buildNormalizer` on every slider tick — ~12 ms at 10k tracks; now a tick is ~0.08 ms.)
 
 ### `CassettePlayer` granular selectors
 Replaced whole-store destructure with per-field Zustand selectors. LCD extracted to `TrackDisplay`; slider snap effect reads `featuresMap` via `getState()`.
@@ -567,8 +566,8 @@ Custom checkbox dropdown (native `<select>` can't do checkboxes) in the header's
 ### Filtering logic (`applyAll`)
 Rebuilds the upcoming queue: `played = queuedTracks[0..currentTrackIndex]`, then candidates from a pool minus played, optionally filtered to tracks whose `genreNames` intersect the selected subgenres (ANY match), then `sortTracksByFilters`.
 - **Pool:** when subgenres are selected → the FULL `currentCassette.tracks` (so niche subgenres beyond the shuffled 100-track queue still surface). When "All" → `baseQueue` (the full shuffled queue captured at insert — `playerStore.baseQueue`), preserving the per-insert shuffle. Options come from the full cassette to match the subgenre pool (avoids listing subgenres that would filter to empty).
-- **"Now" refresh when stopped:** ANY filter change (slider drag OR subgenre change) while `playbackState === 'stopped'` rebuilds the WHOLE queue (played = []) and resets `currentTrackIndex` to 0, so the NOW track reflects the new filters; the next Play re-syncs MusicKit via `playQueueFrom`. While playing/paused the current track is preserved and only the upcoming list changes. Filter changes never trigger a MusicKit re-sync directly (avoids thrash). The slider auto-snap is suppressed while stopped so the rebuild can't overwrite the user's slider positions mid-drag.
-- **Mid-play re-sorts apply at the next track boundary (`queueDirty`):** a re-sort while playing/paused sets `playerStore.queueDirty` (MusicKit's internal 20-track window still holds the old order). At the next `nowPlayingItemDidChange`, if MusicKit auto-advanced to a track other than our sorted queue's intended next, the window is re-issued via `playQueueFrom` (the stale track plays only for a beat). `playQueueFrom` clears the flag, so manual next/prev/play never trip the boundary path. The LCD NEXT line shows MusicKit's actual internal next while playing, EXCEPT when `queueDirty` — then it shows our sorted queue's next (which the boundary re-sync will enforce), so the display updates live during slider drags.
+- **"Now" refresh before the first Play:** ANY filter change (slider drag OR subgenre change) while stopped AND nothing has played since insert (`playerStore.playedIds` empty — filled on `nowPlayingItemDidChange`) rebuilds the WHOLE queue and resets `currentTrackIndex` to 0, so the NOW track reflects the new filters; the next Play re-syncs MusicKit via `playQueueFrom`. After that (playing, paused, or STOP mid-tape) `rebuildQueue` in `appleMusic.ts` keeps the heard history + the current track, excludes heard tracks from the candidates, and returns tracks skipped over unheard to them. (It used to key on `playbackState === 'stopped'` alone, so STOP mid-tape and each 20-track window end restarted the tape and brought heard tracks back.) Filter changes never trigger a MusicKit re-sync directly (avoids thrash). The slider auto-snap is suppressed while stopped so the rebuild can't overwrite the user's slider positions mid-drag.
+- **Mid-play re-sorts apply at the next track boundary (`queueDirty`):** a re-sort while playing/paused sets `playerStore.queueDirty` (MusicKit's internal 20-track window still holds the old order). At the next `nowPlayingItemDidChange`, MusicKit's remaining window (from the track that just started) is compared with what `playQueueFrom` would load from our intended next (`queueWindowIds` / `windowInSync`); on any difference the window is re-issued via `playQueueFrom` (a stale track plays only for a beat; if the right track started but later ones are stale, it restarts within a fraction of a second). Comparing only the track that started missed re-sorts that left the next track unchanged. `playQueueFrom` clears the flag, so manual next/prev/play never trip the boundary path. The LCD NEXT line shows MusicKit's actual internal next while playing, EXCEPT when `queueDirty` — then it shows our sorted queue's next (which the boundary re-sync will enforce), so the display updates live during slider drags.
 
 ---
 

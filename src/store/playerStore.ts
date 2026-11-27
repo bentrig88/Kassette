@@ -34,6 +34,13 @@ interface PlayerState {
   queueDirty: boolean
   setQueueDirty: (dirty: boolean) => void
 
+  // Ids of tracks that have actually started playing since the tape was
+  // inserted (filled on nowPlayingItemDidChange). Filter changes exclude them
+  // from the upcoming list and only rebuild NOW while it's empty — the
+  // listening history, rather than "playbackState is stopped" or an index slice.
+  playedIds: ReadonlySet<string>
+  markPlayed: (id: string) => void
+
   // Audio features keyed by track ID — grows as tracks are analyzed
   featuresMap: Map<string, TrackFeatures>
   analyzedCount: number
@@ -82,6 +89,9 @@ export const usePlayerStore = create<PlayerState>()(persist((set) => ({
   queueDirty: false,
   setQueueDirty: (dirty) => set({ queueDirty: dirty }),
 
+  playedIds: new Set<string>(),
+  markPlayed: (id) => set((s) => (s.playedIds.has(id) ? {} : { playedIds: new Set(s.playedIds).add(id) })),
+
   featuresMap: new Map(),
   analyzedCount: 0,
 
@@ -89,13 +99,21 @@ export const usePlayerStore = create<PlayerState>()(persist((set) => ({
   setInsertSourceRect: (rect) => set({ insertSourceRect: rect }),
 
   insertCassette: (cassette) =>
-    set({ currentCassette: cassette, isInserted: true, currentTrackIndex: 0, playbackState: 'stopped', queuedTracks: [], baseQueue: [], queueDirty: false, touchedFilters: { tempo: false, energy: false, mood: false } }),
+    set({
+      currentCassette: cassette, isInserted: true, currentTrackIndex: 0, playbackState: 'stopped',
+      queuedTracks: [], baseQueue: [], queueDirty: false, playedIds: new Set<string>(),
+      // A new tape starts with no filter: untouched sliders at neutral, so what
+      // they show is what they do (leftover snapped values from the last tape
+      // or session looked like filters but filtered nothing).
+      tempoFilter: 50, energyFilter: 50, moodFilter: 50,
+      touchedFilters: { tempo: false, energy: false, mood: false },
+    }),
 
   setQueuedTracks: (tracks) => set({ queuedTracks: tracks }),
   setBaseQueue: (tracks) => set({ baseQueue: tracks }),
 
   ejectCassette: () =>
-    set({ currentCassette: null, queuedTracks: [], baseQueue: [], isInserted: false, playbackState: 'stopped', currentTime: 0, duration: 0, queueDirty: false }),
+    set({ currentCassette: null, queuedTracks: [], baseQueue: [], isInserted: false, playbackState: 'stopped', currentTime: 0, duration: 0, queueDirty: false, playedIds: new Set<string>() }),
 
   setPlaybackState: (state) => set({ playbackState: state }),
   setVolume: (volume) => set({ volume }),
@@ -131,14 +149,15 @@ export const usePlayerStore = create<PlayerState>()(persist((set) => ({
       return { featuresMap: next, analyzedCount: count }
     }),
 }), {
-  // Session persistence: only knobs the user set survive a reload — volume +
-  // slider positions. Everything transient (queue, playback, featuresMap —
-  // which is a Map and lives in IndexedDB anyway) stays out.
+  // Session persistence: volume only. Slider positions used to be persisted
+  // too, but the touched flags (which decide whether a slider filters) never
+  // were, and the stored values were usually the last auto-snapped track's —
+  // so a reload restored positions that looked like filters and did nothing.
+  // Everything transient (queue, playback, featuresMap — a Map that lives in
+  // IndexedDB anyway) stays out.
   name: 'kassette-player',
-  partialize: (s) => ({
-    volume: s.volume,
-    tempoFilter: s.tempoFilter,
-    energyFilter: s.energyFilter,
-    moodFilter: s.moodFilter,
-  }),
+  version: 1,
+  // v0 → v1: drop the persisted slider values.
+  migrate: (persisted) => ({ volume: (persisted as { volume?: number } | null)?.volume ?? 0.8 }),
+  partialize: (s) => ({ volume: s.volume }),
 }))
