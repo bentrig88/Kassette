@@ -61,6 +61,8 @@ src/
     LoadingTape3D.tsx       Loading-screen tape: lazy three.js/R3F cassette (reels, live LCD, bar, drag-to-spin)
     AuthHero3D.tsx          Sign-in hero: live 3D object (cassette + pencil + springy tape) over the photo fallback
     HeroMirror.tsx          2D copy of the 3D hero for the auth screen's VHS glitch band (no 2nd WebGL context)
+    CarouselTapes3D.tsx     3D genre tapes: one full-screen canvas over the carousel + the insert flight (lazy)
+    BayTape3D.tsx           The inserted tape in 3D, inside the player's bay; takes over from the flight (lazy)
     TrackScreen.tsx         Presentational now/next LCD for CassettePlayer (the 3D tape redraws the same layout into a canvas)
     TrackDisplay.tsx        Owns featuresMap subscription + normalizer; renders TrackScreen for player
     CassetteCarousel.tsx    Draggable genre cassette carousel (+ "CHOOSE YOUR GENRE" title)
@@ -76,6 +78,7 @@ src/
   dev/
     TapePreview.tsx         DEV ONLY `/?tape-preview` — loading screen held open with sample tracks, no sign-in
     AuthPreview.tsx         DEV ONLY `/?auth-preview` — the sign-in screen without signing out
+    PlayerPreview.tsx       DEV ONLY `/?player-preview` — carousel + player with sample cassettes (8 genres), MusicKit stub
   assets/
     tapes/
       cassette-body-flat.webp       Flattened WebP body for Rock (cassette1 = default)
@@ -665,6 +668,17 @@ Spec: `docs/superpowers/specs/2026-11-27-auth-hero-3d-design.md`. The auth scree
 - **Fallback:** the photo stays mounted underneath and only fades (`show3d`) once the 3D hero has drawn; `HeroBoundary` keeps the photo if WebGL / the chunk fails.
 - **Chunks:** `vendor-three` (three + R3F, ~251 KB gz) is its own lazy chunk shared by both 3D components; `AuthHero3D` itself is ~4 KB gz. `main.tsx` warms both 3D chunks at boot.
 - Measured: ~40k triangles, 120 fps (ProMotion) at 1440×900 with the VHS filters, mirror, ribbon sim and shadow passes running.
+
+## 3D Genre Tapes
+Spec: `docs/superpowers/specs/2026-11-27-genre-tapes-3d-design.md`. The 8 genre tapes are 3D in the carousel, in the player bay, and during the insert flight between them. Test without signing in: `/?player-preview`.
+- **Looks (hybrid):** `TapeModel variant="genre"` + `tape3d/genreLooks.ts` (`useGenreLook`). Opaque designs: the genre's flattened artwork (same 1115×700 template as the 3D layout) is projected onto both faces via a `uv1` channel (`addArtUV`; side B mirrored), edges/hole walls use a colour sampled from the artwork's shell margin, the sticker (`.ct-sticker` layout) is a canvas decal on side A; no label rim / footage scale (the artwork has its own). Folk (`cassette5`, clear) and Pop (`cassette8`, holographic — iridescence) — keyed by ARTWORK in `CLEAR_ART`: hollow shell with single-surface see-through faces whose transparency is the artwork's own alpha (labels opaque, plastic ~50%), clear side walls, interior rollers / pressure pad / tape path placed where the artworks show them; no raised mouldings.
+- **Lighting gotcha:** with the narrow stage lens every flat face reflects a near-axis light uniformly — a key near the view axis filmed dark printed shells grey (black → #9b948d). Stage key/fill sit well off-axis and art faces use low specular (`specularIntensity` 0.45, clearcoat 0.12): black now renders ≈ the artwork's black.
+- **Shared model:** `TapeModel` builds geometry + common textures ONCE (`shared()`), never disposed (`dispose={null}` on its root), and clones materials per instance (own look + `opacityRef` fade). Also `speedRef` for live reel speed.
+- **Carousel (`CarouselTapes3D`):** one full-screen canvas (`.carousel-3d`, z 30, pointer-events none, below the Insert button at 31). `CassetteItem` animates EXPLICIT Framer motion values (same targets/timings as before) and registers them + its layout box in `lib/tapes3d.ts` (`carouselItems`); each frame the 3D tapes copy them, so Framer stays the source of truth for drag / arrows / keyboard / selection / lift / exit. DOM tapes get `visibility: hidden` (`.carousel-wrapper--3d`) once the canvas has drawn; `Tapes3dBoundary` → 2D fallback. Focused tape tilts toward the mouse. One silhouette shadow pass for all tapes (wall, 0 45px 60px .55). Frame callbacks: tapes at priority −1, the shadow pass at 0 (a POSITIVE priority would switch off R3F's auto-render). Canvas goes `frameloop='demand'` while a tape is inserted.
+- **Stage projection (`tape3d/stage.ts`):** one world in mm over the viewport (a carousel tape = 100 mm at z 0, 12° lens). The bay canvas renders the SAME projection via `camera.setViewOffset` for its sub-rect, with the same lights — so a tape at the same rect is pixel-identical in both canvases (measured mean |Δ| 1.4/255).
+- **Insert flight:** the DOM lift (400 ms) is mirrored; when the carousel unmounts, the lifted tape keeps flying in the carousel canvas into the `.np-cassette-in-bay` rect over 300 ms (the old FLIP's timing + ease), sets `landed`; `BayTape3D` draws one frame there, shows itself and sets `bayVisible`, and the flight copy is dropped (~2 frames; 0.8 s safety). The door closes over it on the existing 300 ms timer + SFX. Dev knobs: `window.__flightSlowmo = 10`, `window.__keepFlight = true`.
+- **Bay (`BayTape3D`):** canvas in the cassette's slot (`.np-cassette-in-bay--3d`, 354×220 player px — above the bay back, below the 2D reels / door / hinges). Mounted HIDDEN with the selected tape and `frameloop='demand'` before insert so it's warm (a cold canvas took ~0.6 s and the flight copy sat on the door). `resize={{ offsetSize: true }}` — the player is CSS-scaled; measuring the scaled rect made R3F apply it as the CSS size and scale it twice. Reels follow playback incl. FF / rewind; packs wind with mixtape progress. No CSS FLIP in 3D mode; `BayBoundary` → 2D body.
+- **Perf (1440×900, DPR 2):** carousel ≈ 4.6 ms GPU + 1.7 ms JS per frame with 3 tapes on screen (~140k tris, ~480 draws). Chunks: CarouselTapes3D 5.6 KB, BayTape3D 2.2 KB (+ shared tape3d code), all warmed at boot; main bundle +1 KB gz.
 
 ## Phases
 - **Phase 1** ✅ — Auth, genre cassettes, player controls, queue, VU meter, tape filter, SFX

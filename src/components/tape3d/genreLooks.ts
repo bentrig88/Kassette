@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import * as THREE from 'three'
 import type { Cassette } from '../../types/music'
 import { genreBodyMap } from '../../assets/tapes/cassetteAssets'
+import clearBodyArt from '../../assets/tapes/cassette5-body-flat.webp'
+import holoBodyArt from '../../assets/tapes/cassette8-body-flat.webp'
 import { STICKER } from './shapes'
 import type { TapeLook } from './TapeModel'
 
@@ -12,6 +14,9 @@ import type { TapeLook } from './TapeModel'
  * cached per URL / sticker content and never disposed (8 genres, ~3 MB GPU).
  */
 const artCache = new Map<string, { tex: THREE.Texture; edge: Promise<string> }>()
+
+/** Artworks of see-through shells (keyed by the artwork, so it follows a genre reassignment). */
+const CLEAR_ART: Record<string, 'clear' | 'holo'> = { [clearBodyArt]: 'clear', [holoBodyArt]: 'holo' }
 
 function loadArt(url: string) {
   let hit = artCache.get(url)
@@ -128,7 +133,8 @@ export function useGenreLook(cassette: Cassette): TapeLook {
     () => makeSticker(cassette.color, cassette.genre, cassette.tracks.length),
     [cassette.color, cassette.genre, cassette.tracks.length],
   )
-  return useMemo(() => ({ shellColor: edge, art: art?.tex ?? null, sticker }), [edge, art, sticker])
+  const clear = url ? CLEAR_ART[url] ?? null : null
+  return useMemo(() => ({ shellColor: edge, art: art?.tex ?? null, sticker, clear }), [edge, art, sticker, clear])
 }
 
 /** Kick off every genre's artwork load early (call once when the carousel mounts). */

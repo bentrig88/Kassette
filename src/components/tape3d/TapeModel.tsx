@@ -32,6 +32,12 @@ export interface TapeLook {
   art?: THREE.Texture | null
   /** Genre sticker (bars, "A", genre, track count) — a decal on side A. */
   sticker?: THREE.Texture | null
+  /**
+   * Clear shell (with `art`): hollow, see-through faces whose transparency
+   * comes from the artwork's alpha (labels opaque, plastic clear), visible
+   * interior (rollers, pressure pad, tape path). 'holo' adds iridescence.
+   */
+  clear?: 'clear' | 'holo' | null
 }
 
 interface Props {
@@ -77,6 +83,16 @@ const PLATEAU_TOP = FACE + 0.5
 const TRAP_RAISE = 1.5 // head-area trapezoid stands well proud of the face
 const TRAP_TOP = FACE + TRAP_RAISE
 const HUB_H = 2 * (HALF_T - 1) // hub face sits 1 mm under the shell face
+// Clear-shell interior, placed where the clear artworks show them.
+const ROLLER_R = 3.6
+const ROLLERS: [number, number][] = [[-40.7, -23.8], [40.7, -23.8]]
+const PAD_Y = -28.6
+const TAPE_PATH_Y = -30.2
+// Tape runs (2D, in the tape plane): pack edge → roller → along the head
+// openings → roller → other pack.
+const TAPE_RUNS: [number, number, number, number][] = [
+  [-35.5, -6, -43.8, -22.5], [-40.7, TAPE_PATH_Y, 40.7, TAPE_PATH_Y], [43.8, -22.5, 33.5, -10],
+]
 
 function packRadii(p: number): [number, number] {
   const a = PACK_MIN * PACK_MIN, b = PACK_MAX * PACK_MAX
@@ -169,6 +185,18 @@ function buildShared() {
   const headPlane = new THREE.PlaneGeometry(HEAD_EDGE.w, HEAD_EDGE.h)
   const stickerPlane = new THREE.PlaneGeometry(STICKER.w, STICKER.h)
 
+  // Clear shells: single-surface faces (front, and side B turned to face −z —
+  // its artwork mapping then reads correctly from behind) + interior parts.
+  const clearFront = addArtUV(new THREE.ShapeGeometry(shellShape(), 1))
+  const clearBack = clearFront.clone().rotateY(Math.PI)
+  const roller = new THREE.CylinderGeometry(ROLLER_R, ROLLER_R, HALF_T * 2 - 1.6, 32)
+  roller.rotateX(Math.PI / 2)
+  const rollerPin = new THREE.CylinderGeometry(0.8, 0.8, HALF_T * 2 - 0.4, 12)
+  rollerPin.rotateX(Math.PI / 2)
+  const pad = new THREE.BoxGeometry(7, 1.6, TAPE_WIDTH + 1)
+  const padSpring = new THREE.BoxGeometry(15, 0.35, TAPE_WIDTH + 0.6)
+  const tapeSeg = new THREE.BoxGeometry(1, 0.12, TAPE_WIDTH) // scaled along x per segment
+
   // Base materials, cloned per instance. Parts inside the shell get little
   // image-based light: the env map has no occlusion, so without this they'd
   // glow as brightly as the open face.
@@ -195,6 +223,12 @@ function buildShared() {
     scale: new THREE.MeshStandardMaterial({ map: scaleTex, transparent: true, roughness: 0.6, depthWrite: false }),
     track: new THREE.MeshStandardMaterial({ color: '#5c0b0a', roughness: 0.55 }),
     fill: new THREE.MeshStandardMaterial({ color: '#FFFDBC', emissive: '#FFFDBC', emissiveIntensity: 0.22, roughness: 0.4 }),
+    roller: new THREE.MeshPhysicalMaterial({ color: '#f1f0ec', roughness: 0.25, clearcoat: 0.6, envMapIntensity: 0.6 }),
+    pin: new THREE.MeshStandardMaterial({ color: '#b9b9be', metalness: 1, roughness: 0.3 }),
+    pad: new THREE.MeshStandardMaterial({ color: '#d9c7a1', roughness: 0.95, envMapIntensity: 0.4 }),
+    spring: new THREE.MeshStandardMaterial({ color: '#b58a3c', metalness: 1, roughness: 0.35 }),
+    tapePath: new THREE.MeshStandardMaterial({ color: '#2a1a0e', roughness: 0.4, metalness: 0.2, envMapIntensity: 0.5 }),
+    hidden: new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }),
   }
 
   return {
@@ -202,6 +236,7 @@ function buildShared() {
     geo: {
       shell, seam, ridge, plateau, trapezoid, hub, tooth, packSide, lcdBezel, barTrack, barFill,
       screwHead, screwSlot, screwWell, windowPlane, scalePlane, lcdPlane, logoPlane, headPlane, stickerPlane,
+      clearFront, clearBack, roller, rollerPin, pad, padSpring, tapeSeg,
     },
     base,
   }
@@ -217,6 +252,22 @@ type Mats = ReturnType<typeof buildShared>['base'] & {
 }
 
 function shellMaterials(look: TapeLook, grain: THREE.Texture) {
+  if (look.art && look.clear) {
+    // Clear plastic: the artwork's alpha decides what's see-through (labels
+    // print opaque). Glossy, with strong reflections — that's what sells it.
+    const holo = look.clear === 'holo'
+    const shell = new THREE.MeshPhysicalMaterial({
+      map: look.art, transparent: true, depthWrite: false,
+      roughness: 0.1, specularIntensity: 1, clearcoat: 1, clearcoatRoughness: 0.05, envMapIntensity: 1.1,
+      iridescence: holo ? 1 : 0, iridescenceIOR: 1.6, iridescenceThicknessRange: [140, 700],
+    })
+    const edge = new THREE.MeshPhysicalMaterial({
+      color: holo ? '#f4d6ee' : '#e9eef1', transparent: true, opacity: 0.32, depthWrite: false,
+      roughness: 0.05, specularIntensity: 1, clearcoat: 1, clearcoatRoughness: 0.04,
+      iridescence: holo ? 1 : 0, iridescenceIOR: 1.6, iridescenceThicknessRange: [140, 700],
+    })
+    return { shell, edge }
+  }
   const roughness = look.roughness ?? (look.art ? 0.42 : 0.5)
   const edge = new THREE.MeshPhysicalMaterial({
     color: look.shellColor, map: look.shellMap ?? null, roughness,
@@ -238,6 +289,7 @@ export function TapeModel({
 }: Props) {
   const plain = variant === 'plain'
   const genre = variant === 'genre'
+  const clear = genre && !!look.art && !!look.clear
   const { geo, base, grain } = shared()
 
   // Per-instance materials (clones share shaders + textures).
@@ -377,8 +429,9 @@ export function TapeModel({
   const face = (side: 'A' | 'B') => (
     <group rotation={[0, side === 'B' ? Math.PI : 0, 0]}>
       {!genre && <mesh geometry={geo.ridge} material={mats.shell} position={[0, 0, FACE - 0.2]} />}
-      <mesh geometry={geo.plateau} material={faceMats} position={[0, 0, PLATEAU_TOP - 0.7]} />
-      <mesh geometry={geo.trapezoid} material={faceMats} position={[0, 0, FACE - 0.2]} />
+      {/* (A clear shell is flat-faced; its artwork shows the details.) */}
+      {!clear && <mesh geometry={geo.plateau} material={faceMats} position={[0, 0, PLATEAU_TOP - 0.7]} />}
+      {!clear && <mesh geometry={geo.trapezoid} material={faceMats} position={[0, 0, FACE - 0.2]} />}
 
       {!plain && SCREWS.map(([x, y], i) => (
         <group key={i} position={[x, y, FACE]} rotation={[0, 0, 0.35 + i * 0.9 + (side === 'B' ? 0.6 : 0)]}>
@@ -422,9 +475,40 @@ export function TapeModel({
     // dispose={null}: geometry / textures are shared across every tape — don't
     // let R3F dispose them when one tape unmounts.
     <group ref={root} dispose={null}>
-      {/* Shell: one solid piece + hairline moulding seam around the sides */}
-      <mesh geometry={geo.shell} material={faceMats} position={[0, 0, -HALF_T]} />
-      <mesh geometry={geo.seam} material={mats.seam} />
+      {clear ? (
+        <>
+          {/* Clear shell: see-through faces (back first, front last — blended
+              over the interior) + clear side walls; no solid fill. */}
+          <mesh geometry={geo.clearBack} material={mats.shell} position={[0, 0, -FACE]} renderOrder={3} />
+          <mesh geometry={geo.shell} material={[mats.hidden, mats.edge]} position={[0, 0, -HALF_T]} renderOrder={4} />
+          <mesh geometry={geo.clearFront} material={mats.shell} position={[0, 0, FACE]} renderOrder={5} />
+          {/* Interior: guide rollers, pressure pad on its leaf spring, tape path */}
+          {ROLLERS.map(([x, y]) => (
+            <group key={x} position={[x, y, 0]}>
+              <mesh geometry={geo.roller} material={mats.roller} />
+              <mesh geometry={geo.rollerPin} material={mats.pin} />
+            </group>
+          ))}
+          <mesh geometry={geo.pad} material={mats.pad} position={[0, PAD_Y, 0]} />
+          <mesh geometry={geo.padSpring} material={mats.spring} position={[0, PAD_Y + 1.2, 0]} />
+          {TAPE_RUNS.map(([x0, y0, x1, y1], i) => (
+            <mesh
+              key={i}
+              geometry={geo.tapeSeg}
+              material={mats.tapePath}
+              position={[(x0 + x1) / 2, (y0 + y1) / 2, 0]}
+              rotation={[0, 0, Math.atan2(y1 - y0, x1 - x0)]}
+              scale={[Math.hypot(x1 - x0, y1 - y0), 1, 1]}
+            />
+          ))}
+        </>
+      ) : (
+        <>
+          {/* Shell: one solid piece + hairline moulding seam around the sides */}
+          <mesh geometry={geo.shell} material={faceMats} position={[0, 0, -HALF_T]} />
+          <mesh geometry={geo.seam} material={mats.seam} />
+        </>
+      )}
 
       {face('A')}
       {face('B')}

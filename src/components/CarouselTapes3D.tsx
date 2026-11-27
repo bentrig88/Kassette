@@ -119,6 +119,11 @@ function CarouselScene() {
     prevInserted.current = inserted
   }, [inserted, current])
 
+  // Nothing to draw while a tape sits in the player (after its flight): stop
+  // redrawing the full-screen canvas until it's ejected.
+  const setFrameloop = useThree((st) => st.setFrameloop)
+  useEffect(() => { setFrameloop(inserted && !flight ? 'demand' : 'always') }, [inserted, flight, setFrameloop])
+
   useFrame((state) => {
     // The DOM carousel wrapper fades in on eject — follow it.
     const w = document.querySelector('.carousel-wrapper')

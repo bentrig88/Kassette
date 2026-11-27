@@ -1,5 +1,9 @@
 # 3D Genre Tapes — Design
 
+> **Built (2026-11-27)** on branch `genre-tapes-3d` — see CLAUDE.md "3D Genre Tapes" for how it works
+> (stage projection + view-offset bay canvas for the pixel-identical hand-off, warm hidden bay canvas,
+> artwork-alpha clear shells, off-axis lighting so printed dark shells stay dark).
+
 ## Intent
 Roll the procedural 3D cassette out to the 8 genre tapes: the carousel, the tape in the player bay, and the
 insert animation between them (a mix of 3D tape and 2D player).
