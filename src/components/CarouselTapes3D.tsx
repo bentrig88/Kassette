@@ -30,8 +30,8 @@ import { preloadGenreArt, useGenreLook } from './tape3d/genreLooks'
  */
 const SHADOW_LAYER = 1
 const MARGIN_PX = 260 // keep tapes mounted a little beyond the viewport edges
-const TILT_MAX = THREE.MathUtils.degToRad(12)
-const TILT_RANGE_PX = 420
+const TILT_MAX = THREE.MathUtils.degToRad(24) // hover tilt of the focused tape (was 12°)
+const TILT_RANGE_PX = 320 // cursor distance from the tape centre for full tilt (was 420)
 const PARK_TIMEOUT_S = 0.6 // drop the parked copy even if the flight canvas never reports in
 
 type Pose = TapePose
