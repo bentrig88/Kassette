@@ -64,29 +64,6 @@ export function makePackTexture(): THREE.CanvasTexture {
   return t
 }
 
-/**
- * Soft drop shadow: a blurred rounded-rect silhouette, matching the 2D tape's
- * `drop-shadow(0 40px 55px rgba(0,0,0,.5))`. `planeW/H` is the plane it lands
- * on (mm); the silhouette is the tape footprint (mm) in its centre.
- */
-export function makeShadowTexture(planeW: number, planeH: number, tapeW: number, tapeH: number, blurMm: number) {
-  const pxPerMm = 4
-  const w = Math.round(planeW * pxPerMm), h = Math.round(planeH * pxPerMm)
-  const { c, ctx } = canvas(w, h)
-  // Draw the shape far off-canvas and keep only its shadow (shadowBlur works
-  // everywhere; ctx.filter isn't in every Safari).
-  const off = w * 2
-  ctx.shadowColor = 'rgba(0,0,0,1)'
-  ctx.shadowBlur = blurMm * pxPerMm // both canvas shadowBlur and CSS blur radius are 2σ
-  ctx.shadowOffsetX = off
-  ctx.fillStyle = '#000'
-  const sw = tapeW * pxPerMm, sh = tapeH * pxPerMm
-  ctx.beginPath()
-  ctx.roundRect((w - sw) / 2 - off, (h - sh) / 2, sw, sh, 2 * pxPerMm)
-  ctx.fill()
-  return new THREE.CanvasTexture(c)
-}
-
 /** The molded "100 · 50 · 0" footage scale under the window. */
 export function makeScaleTexture(wMm: number, hMm: number): THREE.CanvasTexture {
   const px = 24

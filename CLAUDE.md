@@ -649,7 +649,8 @@ Spec: `docs/superpowers/specs/2026-11-27-loading-tape-3d-design.md`. A procedura
   - **Hover tilt** is measured from the TAPE's centre (canvas rect), full 16° at `TILT_RANGE_PX` = 380 px; off under reduced motion; paused while dragging.
   - **Drag-to-spin:** pointerdown on an invisible box hit-handle (one box to raycast, not ~50k triangles) → window pointermove rotates `spin` about the parent's X/Y axes (`rotateInParent`, so it always turns the way the cursor moves), 540 px per turn. Release keeps a decaying fling; after `SETTLE_AFTER` (2 s) of calm it slerps back to front. Canvas wrapper is now pointer-active (`touch-action: none`).
   - **Side B + edges:** the face mouldings render twice (`face('A')`, `face('B')` = same layout turned 180° about Y); side B has a printed "SIDE B" label (`makeBackLabelTexture`) instead of the LCD/bar; the bottom edge has a head-openings decal with the tape across it.
-  - **Shadow:** blurred-silhouette plane on the "wall"; fades in with the concrete phase; its footprint scales with the tape's projected width/height as it spins (edge-on → narrow).
+  - **Shadow (`makeWallShadow`):** every frame the tape's real silhouette (only the hit box, on `SHADOW_LAYER`, drawn by an orthographic camera looking down −z) is rendered into a 128² target, separably gaussian-blurred (σ = 27.5 px, i.e. CSS `blur(55px)`), and used as the alpha map of a black plane 8 mm down / behind the tape. At rest it matches the 2D `drop-shadow(0 40px 55px rgba(0,0,0,.5))` profile within ±0.01 alpha; spun, it follows the outline. Fades in with the concrete phase.
+  - **Canvas overhang** is `PAD_X` 180 / `PAD_Y` 240 px around the 495×330 slot — tall enough that a tape spun on end plus its shadow never touches the canvas edge (was cropped at 180).
 - `window.__tape3d` (dev only) exposes the R3F state for console perf checks.
 
 ## Phases

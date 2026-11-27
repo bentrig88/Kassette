@@ -7,7 +7,8 @@ import type { ScreenMeta, ScreenTrack } from './TrackScreen'
 import { TapeModel } from './tape3d/TapeModel'
 import type { TapeLook } from './tape3d/TapeModel'
 import { HALF_T, TAPE_H, TAPE_W } from './tape3d/shapes'
-import { drawLcd, makeLcdCanvas, makeShadowTexture } from './tape3d/textures'
+import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js'
+import { drawLcd, makeLcdCanvas } from './tape3d/textures'
 import type { LcdData } from './tape3d/textures'
 
 /**
@@ -16,10 +17,10 @@ import type { LcdData } from './tape3d/textures'
  * touches the main bundle.
  *
  * Occupies the same 495×330 slot as the 2D tape (so the loading screen's
- * layout is unchanged); the WebGL canvas overhangs it by PAD_PX on every side
- * for the shadow and the mouse tilt. The drift/rotate that framer-motion
- * applies to the 2D tape runs inside the scene instead, so the shadow stays
- * put on the "wall" while the tape moves.
+ * layout is unchanged); the WebGL canvas overhangs it (PAD_X / PAD_Y) far
+ * enough that the tape AND its shadow fit at any rotation. The drift/rotate
+ * that framer-motion applies to the 2D tape runs inside the scene instead, so
+ * the shadow stays put on the "wall" while the tape moves.
  */
 export interface LoadingTape3DProps {
   progress: number // 0–1
@@ -34,7 +35,10 @@ export interface LoadingTape3DProps {
 
 const TAPE_PX = 495                    // .loading-tape --cw
 const PX_PER_MM = TAPE_PX / TAPE_W
-const PAD_PX = 180
+// Canvas overhang around the 495×330 slot. Vertically it must hold a tape
+// spun on end (≈ ±60 mm × perspective) plus the shadow's drop + blur below.
+const PAD_X = 180
+const PAD_Y = 240
 const FOV = 18
 // Hover tilt: measured from the TAPE's centre (not the window's), so it
 // answers within a few hundred px of the tape.
@@ -48,12 +52,17 @@ const SETTLE_AFTER = 2
 const TAPE_T = HALF_T * 2
 const RED: TapeLook = { shellColor: '#ff1010' }
 
-// 2D: drop-shadow(0 40px 55px rgba(0,0,0,0.5))
+// Wall shadow, matching the 2D drop-shadow(0 40px 55px rgba(0,0,0,0.5)):
+// each frame the tape's real silhouette is rendered straight-on into a small
+// target, gaussian-blurred (CSS blur radius = 2σ) and laid on a plane behind.
 const SHADOW_DROP = 40 / PX_PER_MM
-const SHADOW_BLUR = 55 / PX_PER_MM
+const SHADOW_SIGMA = 55 / 2 / PX_PER_MM // mm
 const SHADOW_OPACITY = 0.5
 const SHADOW_Z = -HALF_T - 8
-const SHADOW_MARGIN = 28
+const SHADOW_LAYER = 1      // only the hit-box silhouette is drawn into the shadow
+const SHADOW_SPAN = 240     // mm square seen by the silhouette camera
+const SHADOW_RES = 128      // px (blurred anyway)
+const SHADOW_TAPS = 8
 
 export default function LoadingTape3D(props: LoadingTape3DProps) {
   const [ready, setReady] = useState(false)
@@ -61,7 +70,7 @@ export default function LoadingTape3D(props: LoadingTape3DProps) {
     <div className="loading-tape loading-tape--3d">
       <div
         className="loading-tape-3d-canvas"
-        style={{ inset: -PAD_PX, opacity: ready ? 1 : 0 }}
+        style={{ inset: `${-PAD_Y}px ${-PAD_X}px`, opacity: ready ? 1 : 0 }}
       >
         <Canvas
           dpr={[1, 2]}
@@ -205,20 +214,17 @@ function Scene({ progress, now, next, nowMeta, nextMeta, shadow, look = RED }: L
   }, [lcd, now, next, nowMeta, nextMeta, fontReady])
   useEffect(() => () => lcd.tex.dispose(), [lcd])
 
-  const shadowRes = useMemo(() => {
-    const w = TAPE_W + SHADOW_MARGIN * 2, h = TAPE_H + SHADOW_MARGIN * 2
-    const tex = makeShadowTexture(w, h, TAPE_W, TAPE_H, SHADOW_BLUR)
-    const mat = new THREE.MeshBasicMaterial({ map: tex, color: '#000', transparent: true, opacity: 0, depthWrite: false, toneMapped: false })
-    const geo = new THREE.PlaneGeometry(w, h)
-    return { tex, mat, geo }
-  }, [])
-  useEffect(() => () => { shadowRes.tex.dispose(); shadowRes.mat.dispose(); shadowRes.geo.dispose() }, [shadowRes])
+  const wall = useMemo(() => makeWallShadow(), [])
+  useEffect(() => () => wall.dispose(), [wall])
 
   const gl = useThree((st) => st.gl)
   const drift = useRef<THREE.Group>(null)
   const tilt = useRef<THREE.Group>(null)
   const spin = useRef<THREE.Group>(null)
   const shadowMesh = useRef<THREE.Mesh>(null)
+  const hitBox = useRef<THREE.Mesh>(null)
+  // The hit box doubles as the shadow caster: it's the only thing on SHADOW_LAYER.
+  useEffect(() => { hitBox.current?.layers.enable(SHADOW_LAYER) }, [])
   const shadowOn = useRef(shadow)
   useEffect(() => { shadowOn.current = shadow }, [shadow])
 
@@ -316,20 +322,9 @@ function Scene({ progress, now, next, nowMeta, nextMeta, shadow, look = RED }: L
     tg.rotation.y = THREE.MathUtils.damp(tg.rotation.y, tx, 5, dt)
     tg.rotation.x = THREE.MathUtils.damp(tg.rotation.x, -ty, 5, dt)
 
-    // Shadow stays on the wall: follows the drift, slides a little against the
-    // tilt, and its footprint follows the tape's projected size as it turns.
-    _q.copy(tg.quaternion).multiply(sp.quaternion)
-    _m.makeRotationFromQuaternion(_q)
-    const e = _m.elements // column-major
-    const footW = Math.abs(e[0]) * TAPE_W + Math.abs(e[4]) * TAPE_H + Math.abs(e[8]) * TAPE_T
-    const footH = Math.abs(e[1]) * TAPE_W + Math.abs(e[5]) * TAPE_H + Math.abs(e[9]) * TAPE_T
-    s.scale.set((1.03 * footW) / TAPE_W, (1.03 * footH) / TAPE_H, 1)
-    s.position.set(
-      g.position.x - tg.rotation.y * 18,
-      g.position.y - SHADOW_DROP + tg.rotation.x * 18,
-      SHADOW_Z,
-    )
-    s.rotation.z = g.rotation.z
+    // Shadow: render the tape's current silhouette, blur it, show it on the wall.
+    wall.update(state.gl, state.scene)
+    s.position.set(0, -SHADOW_DROP, SHADOW_Z)
     const m = s.material as THREE.MeshBasicMaterial
     m.opacity = THREE.MathUtils.damp(m.opacity, shadowOn.current ? SHADOW_OPACITY : 0, 5, dt)
   })
@@ -342,13 +337,15 @@ function Scene({ progress, now, next, nowMeta, nextMeta, shadow, look = RED }: L
           the plastic a soft light-to-dark gradient instead of flat shading. */}
       <KeyLight />
       <directionalLight position={[90, -40, 120]} intensity={0.5} color="#eef3ff" />
-      <mesh ref={shadowMesh} geometry={shadowRes.geo} material={shadowRes.mat} renderOrder={-1} />
+      {/* Scaled up slightly: it sits SHADOW_Z behind the tape, so perspective shrinks it. */}
+      <mesh ref={shadowMesh} geometry={wall.planeGeo} material={wall.planeMat} scale={1.03} renderOrder={-1} />
       <group ref={drift}>
         <group ref={tilt}>
           <group ref={spin}>
             <TapeModel look={look} progress={progress} lcdTexture={lcd.tex} logoUrl={logoUrl} />
             {/* Invisible grab handle: one box to raycast instead of ~40k triangles. */}
             <mesh
+              ref={hitBox}
               onPointerDown={onGrab}
               onPointerOver={() => { if (!drag.current.active) setCursor(gl.domElement, 'grab') }}
               onPointerOut={() => { if (!drag.current.active) setCursor(gl.domElement, '') }}
@@ -365,7 +362,6 @@ function Scene({ progress, now, next, nowMeta, nextMeta, shadow, look = RED }: L
 
 const FRONT = new THREE.Quaternion()
 const _q = new THREE.Quaternion()
-const _m = new THREE.Matrix4()
 const _axisX = new THREE.Vector3(1, 0, 0)
 const _axisY = new THREE.Vector3(0, 1, 0)
 
@@ -379,4 +375,97 @@ function rotateInParent(obj: THREE.Object3D, ax: number, ay: number) {
 function setCursor(el: HTMLElement, cursor: string) {
   el.style.cursor = cursor
   document.body.style.cursor = cursor === 'grabbing' ? cursor : ''
+}
+
+// ── Wall shadow ─────────────────────────────────────────────────────────────
+
+const BLUR_VERT = /* glsl */ `
+varying vec2 vUv;
+void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`
+
+const BLUR_FRAG = /* glsl */ `
+uniform sampler2D tMap;
+uniform vec2 uStep;
+uniform float uW[${SHADOW_TAPS}];
+varying vec2 vUv;
+void main() {
+  vec4 c = texture2D(tMap, vUv) * uW[0];
+  for (int i = 1; i < ${SHADOW_TAPS}; i++) {
+    vec2 o = uStep * float(i);
+    c += (texture2D(tMap, vUv + o) + texture2D(tMap, vUv - o)) * uW[i];
+  }
+  gl_FragColor = c;
+}`
+
+function gaussianWeights(sigmaPx: number, taps: number) {
+  const w = Array.from({ length: taps }, (_, i) => Math.exp(-(i * i) / (2 * sigmaPx * sigmaPx)))
+  const sum = w.reduce((a, v, i) => a + (i === 0 ? v : 2 * v), 0)
+  return w.map((v) => v / sum)
+}
+
+/**
+ * Silhouette → separable gaussian blur → alpha map of a black plane on the
+ * "wall". The silhouette camera looks straight down −z (orthographic) and
+ * only sees SHADOW_LAYER (the tape's hit box), so the pass costs a 12-triangle
+ * draw + two 128² blur passes per frame.
+ */
+function makeWallShadow() {
+  const rtOpts = { depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }
+  const a = new THREE.WebGLRenderTarget(SHADOW_RES, SHADOW_RES, rtOpts)
+  const b = new THREE.WebGLRenderTarget(SHADOW_RES, SHADOW_RES, rtOpts)
+  const half = SHADOW_SPAN / 2
+  const cam = new THREE.OrthographicCamera(-half, half, half, -half, 1, 800)
+  cam.position.set(0, 0, 400)
+  cam.layers.set(SHADOW_LAYER)
+  const mask = new THREE.MeshBasicMaterial({ color: '#ffffff', side: THREE.DoubleSide })
+  const blur = new THREE.ShaderMaterial({
+    uniforms: {
+      tMap: { value: null },
+      uStep: { value: new THREE.Vector2() },
+      uW: { value: gaussianWeights((SHADOW_SIGMA * SHADOW_RES) / SHADOW_SPAN, SHADOW_TAPS) },
+    },
+    vertexShader: BLUR_VERT,
+    fragmentShader: BLUR_FRAG,
+    depthTest: false,
+    depthWrite: false,
+  })
+  const quad = new FullScreenQuad(blur)
+  const planeGeo = new THREE.PlaneGeometry(SHADOW_SPAN, SHADOW_SPAN)
+  const planeMat = new THREE.MeshBasicMaterial({
+    color: '#000000', alphaMap: a.texture, transparent: true, opacity: 0, depthWrite: false, toneMapped: false,
+  })
+  const clear = new THREE.Color()
+
+  function update(gl: THREE.WebGLRenderer, scene: THREE.Scene) {
+    const prevTarget = gl.getRenderTarget()
+    const prevAlpha = gl.getClearAlpha()
+    const prevShadowAuto = gl.shadowMap.autoUpdate
+    gl.getClearColor(clear)
+
+    gl.shadowMap.autoUpdate = false // the key light's shadow map isn't needed for this pass
+    gl.setClearColor(0x000000, 0)
+    scene.overrideMaterial = mask
+    gl.setRenderTarget(a)
+    gl.render(scene, cam)
+    scene.overrideMaterial = null
+
+    blur.uniforms.tMap.value = a.texture
+    blur.uniforms.uStep.value.set(1 / SHADOW_RES, 0)
+    gl.setRenderTarget(b)
+    quad.render(gl)
+    blur.uniforms.tMap.value = b.texture
+    blur.uniforms.uStep.value.set(0, 1 / SHADOW_RES)
+    gl.setRenderTarget(a)
+    quad.render(gl)
+
+    gl.setRenderTarget(prevTarget)
+    gl.setClearColor(clear, prevAlpha)
+    gl.shadowMap.autoUpdate = prevShadowAuto
+  }
+
+  function dispose() {
+    a.dispose(); b.dispose(); mask.dispose(); blur.dispose(); quad.dispose(); planeGeo.dispose(); planeMat.dispose()
+  }
+
+  return { planeGeo, planeMat, update, dispose }
 }
