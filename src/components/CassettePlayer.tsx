@@ -133,6 +133,7 @@ export function CassettePlayer() {
         }
       }
 
+      if (nowId) store.markPlayed(nowId)
       const idx = nowId ? q.findIndex((t) => t.id === nowId) : -1
       // Not found (e.g. the playing track was filtered out of a rebuilt queue
       // mid-play): keep the previous index rather than jumping the LCD to 0.

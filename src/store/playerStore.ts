@@ -34,6 +34,13 @@ interface PlayerState {
   queueDirty: boolean
   setQueueDirty: (dirty: boolean) => void
 
+  // Ids of tracks that have actually started playing since the tape was
+  // inserted (filled on nowPlayingItemDidChange). Filter changes exclude them
+  // from the upcoming list and only rebuild NOW while it's empty — the
+  // listening history, rather than "playbackState is stopped" or an index slice.
+  playedIds: ReadonlySet<string>
+  markPlayed: (id: string) => void
+
   // Audio features keyed by track ID — grows as tracks are analyzed
   featuresMap: Map<string, TrackFeatures>
   analyzedCount: number
@@ -82,6 +89,9 @@ export const usePlayerStore = create<PlayerState>()(persist((set) => ({
   queueDirty: false,
   setQueueDirty: (dirty) => set({ queueDirty: dirty }),
 
+  playedIds: new Set<string>(),
+  markPlayed: (id) => set((s) => (s.playedIds.has(id) ? {} : { playedIds: new Set(s.playedIds).add(id) })),
+
   featuresMap: new Map(),
   analyzedCount: 0,
 
@@ -89,13 +99,17 @@ export const usePlayerStore = create<PlayerState>()(persist((set) => ({
   setInsertSourceRect: (rect) => set({ insertSourceRect: rect }),
 
   insertCassette: (cassette) =>
-    set({ currentCassette: cassette, isInserted: true, currentTrackIndex: 0, playbackState: 'stopped', queuedTracks: [], baseQueue: [], queueDirty: false, touchedFilters: { tempo: false, energy: false, mood: false } }),
+    set({
+      currentCassette: cassette, isInserted: true, currentTrackIndex: 0, playbackState: 'stopped',
+      queuedTracks: [], baseQueue: [], queueDirty: false, playedIds: new Set<string>(),
+      touchedFilters: { tempo: false, energy: false, mood: false },
+    }),
 
   setQueuedTracks: (tracks) => set({ queuedTracks: tracks }),
   setBaseQueue: (tracks) => set({ baseQueue: tracks }),
 
   ejectCassette: () =>
-    set({ currentCassette: null, queuedTracks: [], baseQueue: [], isInserted: false, playbackState: 'stopped', currentTime: 0, duration: 0, queueDirty: false }),
+    set({ currentCassette: null, queuedTracks: [], baseQueue: [], isInserted: false, playbackState: 'stopped', currentTime: 0, duration: 0, queueDirty: false, playedIds: new Set<string>() }),
 
   setPlaybackState: (state) => set({ playbackState: state }),
   setVolume: (volume) => set({ volume }),

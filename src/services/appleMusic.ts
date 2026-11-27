@@ -1,5 +1,5 @@
 import { GENRES, GENRE_KEYWORDS, GENRE_COLORS } from '../types/music'
-import type { Genre, Cassette, Track } from '../types/music'
+import type { Genre, Cassette, Track, PlaybackState } from '../types/music'
 import { getNormalizer } from './featureNormalize'
 import type { UnanalyzableReason } from './featureCache'
 import { mapPool } from '../lib/mapPool'
@@ -354,6 +354,52 @@ export function sortTracksByFilters(
   analyzed.sort((a, b) => score.get(a.id)! - score.get(b.id)!)
 
   return [...analyzed, ...unanalyzed]
+}
+
+export interface QueueRebuildInput {
+  queuedTracks: Track[]
+  currentTrackIndex: number
+  /** Ids that have actually started playing since the tape was inserted. */
+  playedIds: ReadonlySet<string>
+  playbackState: PlaybackState
+  /** Candidate pool (baseQueue for "All", the shuffled full tape for subgenres). */
+  pool: Track[]
+  /** Selected subgenres; empty = All. */
+  subgenres: string[]
+  /** Orders the upcoming candidates (the slider sort). */
+  sort: (candidates: Track[]) => Track[]
+}
+
+/**
+ * Rebuilds the queue after a filter change (slider or subgenre).
+ *
+ * Before anything has played (stopped AND no track started since insert) the
+ * WHOLE queue is rebuilt, so NOW follows the filters. Otherwise the queue keeps
+ * the listening history — the tracks before the current one that were actually
+ * heard, plus the current track — and only the upcoming list is re-sorted, with
+ * every heard track excluded. "Stopped" alone isn't enough: STOP mid-tape (and
+ * the brief stop at each 20-track window end) used to restart the tape from
+ * scratch and bring heard tracks back.
+ *
+ * Tracks that sat before the current index without being heard (skipped over
+ * by a re-sync jump) go back into the candidates.
+ */
+export function rebuildQueue(input: QueueRebuildInput): { queue: Track[]; currentTrackIndex: number; rebuiltNow: boolean } {
+  const { queuedTracks, currentTrackIndex, playedIds, playbackState, pool, subgenres, sort } = input
+  const rebuiltNow = playbackState === 'stopped' && playedIds.size === 0
+  const current = rebuiltNow ? undefined : queuedTracks[currentTrackIndex]
+  const history = rebuiltNow
+    ? []
+    : queuedTracks.slice(0, currentTrackIndex + 1).filter((t) => playedIds.has(t.id) || t.id === current?.id)
+  const exclude = new Set<string>(playedIds)
+  for (const t of history) exclude.add(t.id)
+  let candidates = pool.filter((t) => !exclude.has(t.id))
+  if (subgenres.length > 0) candidates = candidates.filter((t) => t.genreNames.some((g) => subgenres.includes(g)))
+  return {
+    queue: [...history, ...sort(candidates)],
+    currentTrackIndex: Math.max(0, history.length - 1),
+    rebuiltNow,
+  }
 }
 
 /**
