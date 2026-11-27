@@ -10,21 +10,33 @@ import authBg from './assets/auth/auth-background.webp'
 // (chicken-and-egg). Fetching here — on every load, including the pre-auth
 // visit — means the post-connect reload gets them straight from HTTP cache:
 // the concrete background, the wordmark (the 3D tape's logo texture) and the
-// lazy 3D chunks (three.js + the loading tape + the sign-in hero).
+// lazy 3D chunks (three.js + loading tape, sign-in hero, genre carousel, bay).
 for (const url of [authLogo, authBg]) {
   new Image().src = url
 }
 void import('./components/LoadingTape3D')
 void import('./components/AuthHero3D')
+void import('./components/CarouselTapes3D')
+void import('./components/BayTape3D')
+void import('./components/FlightTape3D')
 
 const root = createRoot(document.getElementById('root')!)
 
 // DEV ONLY: `/?tape-preview` shows the loading screen without signing in;
-// `/?auth-preview` shows the sign-in screen without signing out.
+// `/?auth-preview` shows the sign-in screen without signing out;
+// `/?player-preview` shows the carousel + player with sample cassettes.
 // `import.meta.env.DEV` is a literal `false` in production builds, so this
 // branch (and the TapePreview chunk) is dropped entirely.
 const params = new URLSearchParams(window.location.search)
-if (import.meta.env.DEV && params.has('auth-preview')) {
+if (import.meta.env.DEV && params.has('player-preview')) {
+  import('./dev/PlayerPreview').then(({ PlayerPreview }) => {
+    root.render(
+      <StrictMode>
+        <PlayerPreview />
+      </StrictMode>,
+    )
+  })
+} else if (import.meta.env.DEV && params.has('auth-preview')) {
   import('./dev/AuthPreview').then(({ AuthPreview }) => {
     root.render(
       <StrictMode>
