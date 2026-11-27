@@ -253,11 +253,33 @@ input[type='range'] {
 .auth-tape-wrap {
   position: absolute;
   z-index: 2;
+  transition: opacity 0.5s ease-out; /* fades out once the 3D hero has drawn (stays as its fallback) */
   left: 75%;
   top: 50%;
   transform: translate(-50%, -50%);
   width: 44%;
   max-width: 1000px;
+  pointer-events: none;
+}
+
+/* 3D hero (AuthHero3D) — covers 40–100% of the stage (wider than
+   the photo so a spun pencil isn't clipped; the scene re-centres itself on
+   the .auth-tape-wrap centre), under the red panel and the content (z 3–4)
+   like the photo. Keep `width` in sync with CANVAS_W in AuthHero3D. The
+   mirror is its 2D copy in the glitch stage. */
+.auth-hero-3d {
+  position: absolute;
+  z-index: 2;
+  left: 40%;
+  top: 0;
+  width: 60%;
+  height: 100%;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: opacity 0.5s ease-out;
+}
+.auth-hero-3d--mirror {
   pointer-events: none;
 }
 

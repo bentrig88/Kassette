@@ -10,18 +10,29 @@ import authBg from './assets/auth/auth-background.webp'
 // (chicken-and-egg). Fetching here — on every load, including the pre-auth
 // visit — means the post-connect reload gets them straight from HTTP cache:
 // the concrete background, the wordmark (the 3D tape's logo texture) and the
-// lazy 3D-tape chunk (three.js).
+// lazy 3D chunks (three.js + the loading tape + the sign-in hero).
 for (const url of [authLogo, authBg]) {
   new Image().src = url
 }
 void import('./components/LoadingTape3D')
+void import('./components/AuthHero3D')
 
 const root = createRoot(document.getElementById('root')!)
 
-// DEV ONLY: `/?tape-preview` shows the loading screen without signing in.
+// DEV ONLY: `/?tape-preview` shows the loading screen without signing in;
+// `/?auth-preview` shows the sign-in screen without signing out.
 // `import.meta.env.DEV` is a literal `false` in production builds, so this
 // branch (and the TapePreview chunk) is dropped entirely.
-if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('tape-preview')) {
+const params = new URLSearchParams(window.location.search)
+if (import.meta.env.DEV && params.has('auth-preview')) {
+  import('./dev/AuthPreview').then(({ AuthPreview }) => {
+    root.render(
+      <StrictMode>
+        <AuthPreview />
+      </StrictMode>,
+    )
+  })
+} else if (import.meta.env.DEV && params.has('tape-preview')) {
   import('./dev/TapePreview').then(({ TapePreview }) => {
     root.render(
       <StrictMode>

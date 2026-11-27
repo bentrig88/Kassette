@@ -27,10 +27,17 @@ export interface TapeLook {
 
 interface Props {
   look: TapeLook
+  /**
+   * 'loading' (default): live LCD label, side-B label, loading bar, wordmark,
+   * screws. 'plain': a bare moulded shell like the sign-in photo's tape.
+   */
+  variant?: 'loading' | 'plain'
   /** 0–1. Drives the loading bar AND winds the tape from the right pack onto the left one. */
-  progress: number
-  lcdTexture: THREE.Texture
-  logoUrl: string
+  progress?: number
+  lcdTexture?: THREE.Texture | null
+  logoUrl?: string | null
+  /** Linear tape speed in mm/s (0 = reels still). */
+  reelSpeed?: number
 }
 
 // LCD panel + wordmark + bar placement, measured off the 2D tape (495×330 px).
@@ -82,7 +89,8 @@ function setCapOuter(g: THREE.BufferGeometry, r: number) {
   pos.needsUpdate = true
 }
 
-export function TapeModel({ look, progress, lcdTexture, logoUrl }: Props) {
+export function TapeModel({ look, variant = 'loading', progress = 0.5, lcdTexture = null, logoUrl = null, reelSpeed = TAPE_SPEED }: Props) {
+  const plain = variant === 'plain'
   const res = useMemo(() => {
     const grain = makeGrainTexture()
     const packTex = makePackTexture()
@@ -178,6 +186,7 @@ export function TapeModel({ look, progress, lcdTexture, logoUrl }: Props) {
   })), [])
 
   const logo = useMemo(() => {
+    if (!logoUrl) return null
     const mat = new THREE.MeshStandardMaterial({ transparent: true, roughness: 0.45, depthWrite: false })
     const tex = makeImageTexture(logoUrl, 1400, () => { mat.needsUpdate = true })
     mat.map = tex
@@ -197,7 +206,7 @@ export function TapeModel({ look, progress, lcdTexture, logoUrl }: Props) {
     Object.values(res).forEach((v) => (v as { dispose?: () => void }).dispose?.())
   }, [res])
   useEffect(() => () => caps.forEach((c) => { c.front.dispose(); c.back.dispose() }), [caps])
-  useEffect(() => () => { logo.tex.dispose(); logo.mat.dispose() }, [logo])
+  useEffect(() => () => { logo?.tex.dispose(); logo?.mat.dispose() }, [logo])
 
   // Everything casts + receives the key light's shadow (recesses, hubs inside
   // the holes, the LCD panel on the label); see-through/decal layers only receive.
@@ -220,6 +229,8 @@ export function TapeModel({ look, progress, lcdTexture, logoUrl }: Props) {
   const anim = useRef({ p: progress, rl: 0, rr: 0, lastL: -1, lastR: -1 })
   const target = useRef(progress)
   useEffect(() => { target.current = progress }, [progress])
+  const speed = useRef(reelSpeed)
+  useEffect(() => { speed.current = reelSpeed }, [reelSpeed])
 
   useFrame((_, dtRaw) => {
     const dt = Math.min(dtRaw, 0.1)
@@ -233,8 +244,8 @@ export function TapeModel({ look, progress, lcdTexture, logoUrl }: Props) {
       fill.current.visible = p > 0.004
     }
     // Clockwise (like the 2D reels): tape winds onto the LEFT pack.
-    a.rl -= (TAPE_SPEED / rl) * dt
-    a.rr -= (TAPE_SPEED / rr) * dt
+    a.rl -= (speed.current / rl) * dt
+    a.rr -= (speed.current / rr) * dt
     if (leftReel.current) leftReel.current.rotation.z = a.rl
     if (rightReel.current) rightReel.current.rotation.z = a.rr
     if (leftPack.current && Math.abs(rl - a.lastL) > 0.005) {
@@ -271,7 +282,7 @@ export function TapeModel({ look, progress, lcdTexture, logoUrl }: Props) {
       <mesh geometry={res.plateau} material={res.shellMat} position={[0, 0, PLATEAU_TOP - 0.7]} />
       <mesh geometry={res.trapezoid} material={res.shellMat} position={[0, 0, FACE - 0.2]} />
 
-      {SCREWS.map(([x, y], i) => (
+      {!plain && SCREWS.map(([x, y], i) => (
         <group key={i} position={[x, y, FACE]} rotation={[0, 0, 0.35 + i * 0.9 + (side === 'B' ? 0.6 : 0)]}>
           <mesh geometry={res.screwWell} material={res.wellMat} position={[0, 0, 0.02]} />
           <mesh geometry={res.screwHead} material={res.screwMat} />
@@ -286,18 +297,24 @@ export function TapeModel({ look, progress, lcdTexture, logoUrl }: Props) {
       </mesh>
 
       {/* Label panel: live LCD on side A, printed "SIDE B" label on the back */}
-      <mesh geometry={res.lcdBezel} material={res.bezelMat} position={[0, 0, FACE - 0.1]} />
-      <mesh material={side === 'A' ? res.lcdMat : res.backLabelMat} position={[LCD.cx, LCD.cy, FACE + 0.41]}>
-        <planeGeometry args={[LCD.w - 0.5, LCD.h - 0.5]} />
-      </mesh>
+      {!plain && (
+        <>
+          <mesh geometry={res.lcdBezel} material={res.bezelMat} position={[0, 0, FACE - 0.1]} />
+          <mesh material={side === 'A' && lcdTexture ? res.lcdMat : res.backLabelMat} position={[LCD.cx, LCD.cy, FACE + 0.41]}>
+            <planeGeometry args={[LCD.w - 0.5, LCD.h - 0.5]} />
+          </mesh>
+        </>
+      )}
 
       {/* Wordmark (pad-printed) */}
-      <mesh material={logo.mat} position={[LOGO.cx, LOGO.cy, FACE + 0.02]}>
-        <planeGeometry args={[LOGO.w, LOGO.h]} />
-      </mesh>
+      {logo && (
+        <mesh material={logo.mat} position={[LOGO.cx, LOGO.cy, FACE + 0.02]}>
+          <planeGeometry args={[LOGO.w, LOGO.h]} />
+        </mesh>
+      )}
 
       {/* Loading bar on the head-area trapezoid (side A only) */}
-      {side === 'A' && (
+      {side === 'A' && !plain && (
         <>
           <mesh geometry={res.barTrack} material={res.trackMat} position={[0, 0, TRAP_TOP - 0.05]} />
           <mesh ref={fill} geometry={res.barFill} material={res.fillMat} position={[BAR.cx - BAR.w / 2, BAR.cy, TRAP_TOP + 0.05]} />

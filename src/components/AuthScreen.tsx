@@ -1,12 +1,29 @@
-import { useEffect, useRef, useState } from 'react'
+import { Component, Suspense, lazy, useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { configureMusicKit, authorize } from '../services/appleMusic'
+import { HeroMirror } from './HeroMirror'
 // import authBg from '../assets/auth/auth-background.webp'
 import authRedBack from '../assets/auth/auth-red-back.svg'
 import authTape from '../assets/auth/auth-tape.webp'
 import authTapeShadow from '../assets/auth/auth-tape-shadow.webp'
 import authLogo from '../assets/auth/auth-logo.svg'
 
+// The hero is a live 3D object (cassette + pencil + springy tape). Lazy:
+// three.js stays out of the main bundle; main.tsx warms the chunk at boot.
+const AuthHero3D = lazy(() => import('./AuthHero3D'))
+
+/** WebGL / chunk failure → keep the photo (the 3D hero just never shows). */
+class HeroBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  componentDidCatch(err: unknown) { console.warn('[AuthScreen] 3D hero unavailable:', err) }
+  render() { return this.state.failed ? null : this.props.children }
+}
+
 export function AuthScreen({ vhs }: { vhs: Record<string, number> }) {
+  // The photo stays mounted underneath until the 3D hero has drawn (and for
+  // good if WebGL / the chunk fails — see HeroBoundary).
+  const [show3d, setShow3d] = useState(false)
   const [connecting, setConnecting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const vals = vhs
@@ -111,15 +128,26 @@ export function AuthScreen({ vhs }: { vhs: Record<string, number> }) {
     }
   }
 
-  const stage = (
+  // Rendered twice: the interactive base and the displaced glitch copy. The
+  // 3D hero (one WebGL canvas) lives in the base; the copy shows a 2D mirror.
+  const stage = (copy: boolean) => (
     <>
       <div className="auth-bg">
         {/* <img src={authBg} alt="" /> */}
       </div>
-      <div className="auth-tape-wrap">
+      {/* The photo stays until the 3D hero has drawn (and returns if it fails). */}
+      <div className="auth-tape-wrap" style={show3d ? { opacity: 0 } : undefined}>
         <img src={authTapeShadow} alt="" className="auth-tape-shadow" />
         <img src={authTape} alt="" className="auth-tape" />
       </div>
+      {!copy && (
+        <HeroBoundary>
+          <Suspense fallback={null}>
+            <AuthHero3D onReady={() => setShow3d(true)} />
+          </Suspense>
+        </HeroBoundary>
+      )}
+      {show3d && copy && <HeroMirror />}
       <img src={authRedBack} alt="" className="auth-red" />
 
       <div className="auth-content">
@@ -157,11 +185,11 @@ export function AuthScreen({ vhs }: { vhs: Record<string, number> }) {
   return (
     <div className="auth-screen">
       {/* Base content (interactive) */}
-      <div className="auth-stage">{stage}</div>
+      <div className="auth-stage">{stage(false)}</div>
 
       {/* Identical copy, horizontally displaced, revealed only inside a moving
           horizontal band via an animated clip-path (the tracking-error strip). */}
-      <div className="auth-stage auth-stage--glitch" aria-hidden="true">{stage}</div>
+      <div className="auth-stage auth-stage--glitch" aria-hidden="true">{stage(true)}</div>
 
       {/* Simple whole-layer horizontal displacement (applied to the glitch copy) */}
       <svg className="vhs-svg" aria-hidden="true">
