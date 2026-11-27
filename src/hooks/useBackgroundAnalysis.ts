@@ -99,8 +99,7 @@ export function useBackgroundAnalysis(tracks: Track[]) {
           const res = await fetch(url)
           if (!res.ok) return
           const decoded = await audioCtx.decodeAudioData(await res.arrayBuffer())
-          // degara: ~4-5x faster than multifeature — right trade for bulk
-          // coverage (the active cassette's pass keeps multifeature accuracy).
+          // degara, like the active-tape pass (see usePreviewAnalysis).
           const features = await analyzeAudioBuffer(track.id, decoded, 'degara')
           await setFeatures(features)
           queueFeature(features)

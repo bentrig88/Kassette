@@ -80,13 +80,13 @@ async function toMonoPCM(buffer: AudioBuffer): Promise<Float32Array> {
  * Resample `buffer` and run feature analysis in the worker pool. Rejects if the
  * worker reports an error (callers already skip failed tracks).
  *
- * `method`: 'multifeature' (accurate + confidence; the active-tape pass) or
- * 'degara' (~4-5x faster, no confidence; the background library pass).
+ * `method`: 'degara' (both analysis passes) or 'multifeature' (~3× slower,
+ * adds a confidence; kept for experiments — see analyzePCM).
  */
 export async function analyzeAudioBuffer(
   id: string,
   buffer: AudioBuffer,
-  method: import('./audioAnalysis').RhythmMethod = 'multifeature',
+  method: import('./audioAnalysis').RhythmMethod = 'degara',
 ): Promise<TrackFeatures> {
   const samples = await toMonoPCM(buffer)
   const reqId = ++seq

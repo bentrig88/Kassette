@@ -6,7 +6,7 @@
 export interface TrackFeatures {
   id: string
   bpm: number               // RhythmExtractor2013, clamped 50–200
-  bpmConfidence?: number    // 0–1 (multifeature only; omitted for degara)
+  bpmConfidence?: number    // 0–1, multifeature only — i.e. only records analyzed before both passes moved to degara
   loudness: number          // Loudness (Steven's-law energy^0.67)
   onsetRate: number         // OnsetRate — onsets per second (activity)
   dynamicComplexity: number // DynamicComplexity — loudness fluctuation
