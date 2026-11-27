@@ -7,6 +7,7 @@ import { getTapes3d, setTapes3d, useTapes3d } from '../lib/tapes3d'
 import { TAPE_SPEED, TapeModel } from './tape3d/TapeModel'
 import { TAPE_W } from './tape3d/shapes'
 import { StudioEnvironment } from './tape3d/lighting'
+import { StageLights } from './tape3d/stageLights'
 import { applyStageCamera, screenToWorld } from './tape3d/stage'
 import { useGenreLook } from './tape3d/genreLooks'
 
@@ -15,15 +16,15 @@ import { useGenreLook } from './tape3d/genreLooks'
  * cassette's slot — above the bay back, below the player's reels, door and
  * hinges (all 2D), exactly where the 2D body used to sit.
  *
- * It renders the SAME stage projection as the full-screen carousel canvas
+ * It renders the SAME stage projection as the full-screen flight canvas
  * (camera view-offset to this sub-rectangle of the viewport, same lights), so
  * when the insert flight lands on this rect the hand-off is pixel-identical:
  * the canvas stays hidden until the flight has landed, draws one frame, then
- * shows and tells the carousel to drop its flying copy.
+ * shows and tells the flight canvas to drop its copy.
  *
  * It's mounted (hidden, redrawing on demand) while the carousel is up, showing
  * the SELECTED tape, so its shaders + textures are warm by the time a tape
- * lands — a cold canvas took ~0.6 s and the flying copy sat on the door.
+ * lands — a cold canvas took ~0.6 s to show.
  *
  * Reels follow playback (FF / rewind 3×); the packs wind with your progress
  * through the mixtape.
@@ -39,6 +40,7 @@ export default function BayTape3D({ cassette, reelSpeed, active }: { cassette: C
         // The player is CSS-scaled (--player-scale): measure the canvas's LAYOUT
         // size, or the scaled size gets applied as its CSS size and scaled twice.
         resize={{ offsetSize: true }}
+        style={{ pointerEvents: 'none' }}
         gl={{ antialias: true, alpha: true, toneMapping: THREE.NeutralToneMapping }}
         onCreated={(state) => { if (import.meta.env.DEV) Object.assign(window, { __bay3d: state }) }}
       >
@@ -88,24 +90,7 @@ function BayScene({ cassette, reelSpeed }: { cassette: Cassette; reelSpeed: numb
   return (
     <>
       <StudioEnvironment />
-      {/* Same rig as the carousel canvas (see CarouselTapes3D) — keep in sync. */}
-      <directionalLight
-        position={[-260, 420, 240]}
-        intensity={1.9}
-        color="#fff4ea"
-        castShadow
-        shadow-mapSize={[2048, 2048]}
-        shadow-camera-left={-320}
-        shadow-camera-right={320}
-        shadow-camera-top={220}
-        shadow-camera-bottom={-220}
-        shadow-camera-near={100}
-        shadow-camera-far={1200}
-        shadow-bias={-0.0004}
-        shadow-normalBias={0.04}
-        shadow-radius={3}
-      />
-      <directionalLight position={[300, -150, 150]} intensity={0.6} color="#eef3ff" />
+      <StageLights follow={group} />
       <group ref={group}>
         <TapeModel look={look} variant="genre" progress={progress} reelSpeed={0} speedRef={speed} />
       </group>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useReducer } from 'react'
 import * as THREE from 'three'
 import type { Cassette } from '../../types/music'
 import { genreBodyMap } from '../../assets/tapes/cassetteAssets'
@@ -6,20 +6,25 @@ import clearBodyArt from '../../assets/tapes/cassette5-body-flat.webp'
 import holoBodyArt from '../../assets/tapes/cassette8-body-flat.webp'
 import { STICKER } from './shapes'
 import type { TapeLook } from './TapeModel'
+import { measureArt } from './artTemplate'
+import type { ArtTemplate } from './artTemplate'
 
 /**
- * Genre looks for the 3D tapes: each genre's flattened body artwork (shared
- * 1115×700 template) as a texture on the faces, an edge colour sampled from the
- * artwork's shell margin, and the genre sticker drawn to a canvas. Textures are
- * cached per URL / sticker content and never disposed (8 genres, ~3 MB GPU).
+ * Genre looks for the 3D tapes: each genre's flattened body artwork as a
+ * texture on the faces, the artwork's measured template (outline, holes, hubs —
+ * the shell is cut to match), an edge colour sampled from the artwork's shell
+ * margin, and the genre sticker drawn to a canvas. Everything is cached per
+ * URL / sticker content and never disposed (8 genres, ~3 MB GPU).
  */
-const artCache = new Map<string, { tex: THREE.Texture; edge: Promise<string> }>()
+interface ArtInfo { edge: string; template: ArtTemplate | null }
+interface ArtEntry { tex: THREE.Texture; ready: Promise<ArtInfo>; info: ArtInfo | null }
+const artCache = new Map<string, ArtEntry>()
 
 /** Artworks of see-through shells (keyed by the artwork, so it follows a genre reassignment). */
 const CLEAR_ART: Record<string, 'clear' | 'holo'> = { [clearBodyArt]: 'clear', [holoBodyArt]: 'holo' }
 
-function loadArt(url: string) {
-  let hit = artCache.get(url)
+function loadArt(url: string): ArtEntry {
+  const hit = artCache.get(url)
   if (hit) return hit
   const img = new Image()
   img.decoding = 'async'
@@ -28,18 +33,21 @@ function loadArt(url: string) {
   tex.colorSpace = THREE.SRGBColorSpace
   tex.anisotropy = 8
   tex.channel = 1 // the faces' `uv1` (artwork) mapping
-  const edge = new Promise<string>((resolve) => {
+  const entry: ArtEntry = { tex, info: null, ready: Promise.resolve({ edge: '#888888', template: null }) }
+  entry.ready = new Promise<ArtInfo>((resolve) => {
     const done = () => {
       tex.needsUpdate = true
-      resolve(sampleEdge(img))
+      let template: ArtTemplate | null = null
+      try { template = measureArt(img) } catch (e) { console.warn('[tapes3d] could not measure', url, e) }
+      entry.info = { edge: sampleEdge(img), template }
+      resolve(entry.info)
     }
     if (img.complete && img.naturalWidth) done()
     else img.onload = done
-    img.onerror = () => resolve('#888888')
+    img.onerror = () => { entry.info = { edge: '#888888', template: null }; resolve(entry.info) }
   })
-  hit = { tex, edge }
-  artCache.set(url, hit)
-  return hit
+  artCache.set(url, entry)
+  return entry
 }
 
 /** Average colour of the shell margin (left/right/top bands, away from screws + labels). */
@@ -119,25 +127,35 @@ function makeSticker(color: string, genre: string, tracks: number): THREE.Canvas
   return tex
 }
 
-/** TapeLook for a genre cassette; the edge colour fills in once the artwork has loaded. */
+/**
+ * TapeLook for a genre cassette. Until its artwork has loaded + been measured
+ * (instant once `preloadGenreArt` has resolved) it's a plain grey shell.
+ */
 export function useGenreLook(cassette: Cassette): TapeLook {
   const url = genreBodyMap[cassette.genre]
   const art = useMemo(() => (url ? loadArt(url) : null), [url])
-  const [edge, setEdge] = useState<string>('#777777')
+  const [, rerender] = useReducer((n: number) => n + 1, 0)
   useEffect(() => {
     let alive = true
-    art?.edge.then((c) => { if (alive) setEdge(c) })
+    if (art && !art.info) art.ready.then(() => { if (alive) rerender() })
     return () => { alive = false }
   }, [art])
+  const info = art?.info ?? null
   const sticker = useMemo(
     () => makeSticker(cassette.color, cassette.genre, cassette.tracks.length),
     [cassette.color, cassette.genre, cassette.tracks.length],
   )
   const clear = url ? CLEAR_ART[url] ?? null : null
-  return useMemo(() => ({ shellColor: edge, art: art?.tex ?? null, sticker, clear }), [edge, art, sticker, clear])
+  return useMemo(() => ({
+    shellColor: info?.edge ?? '#777777',
+    art: info ? art!.tex : null,
+    template: info?.template ?? null,
+    sticker,
+    clear,
+  }), [info, art, sticker, clear])
 }
 
-/** Kick off every genre's artwork load early (call once when the carousel mounts). */
-export function preloadGenreArt() {
-  Object.values(genreBodyMap).forEach((u) => loadArt(u))
+/** Load + measure every genre's artwork; resolves when all are ready. */
+export function preloadGenreArt(): Promise<unknown> {
+  return Promise.all(Object.values(genreBodyMap).map((u) => loadArt(u).ready))
 }

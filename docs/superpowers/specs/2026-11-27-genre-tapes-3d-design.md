@@ -24,8 +24,12 @@ insert animation between them (a mix of 3D tape and 2D player).
 - **Player bay:** a small canvas in the cassette's slot (above the bay back, below the player's reels,
   door and hinges). Reels follow playback incl. FF/rewind. Not interactive.
 - **Insert:** today's timing and SFX (lift with tilt 400 ms, flight 300 ms, door closes on landing). The
-  flight is real 3D on an overlay canvas, handing off on landing to the bay canvas drawn identically at
-  the same rect, then the 2D door closes over it. Eject unchanged.
+  flight is real 3D, drawn inside the player's bay layer so it passes UNDER the open door like the 2D
+  tape did (first build drew it on the carousel overlay, on top of the door — fixed), handing off on
+  landing to the bay canvas drawn identically at the same rect. Eject unchanged.
+- **Fit to the artwork (follow-up fix):** the designs don't share one template, so each artwork is
+  measured from its alpha (outline, hub holes, window, bottom holes) and its shell is cut to match;
+  genre tapes carry no 3D screws or mouldings (the print has its own).
 - **Fallback:** no WebGL → today's 2D tapes everywhere.
 - **Dev:** `?player-preview` with sample cassettes for all 8 genres and Apple Music stand-ins where needed.
 - Own branch (`genre-tapes-3d`), merged on request.

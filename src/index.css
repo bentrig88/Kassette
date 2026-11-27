@@ -2020,6 +2020,12 @@ input[type='range'] {
   inset: 0;
   pointer-events: none;
 }
+/* Full-viewport flight canvas, placed from inside the scaled player by FlightTape3D. */
+.flight-tape-3d {
+  position: absolute;
+  left: 0; top: 0;
+  pointer-events: none;
+}
 
 .np-cassette-in-bay .cassette-body {
   /* 220px matches np-back-tape height in the player's native coordinate space.

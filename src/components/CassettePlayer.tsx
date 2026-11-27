@@ -22,13 +22,15 @@ import { setTapes3d, useTapes3d } from '../lib/tapes3d'
 // The inserted tape in 3D (lazy; only used when the 3D carousel is on — it
 // flies the tape in and hands off to this canvas). 2D body on failure.
 const BayTape3D = lazy(() => import('./BayTape3D'))
+// The insert flight, under the door (also lazy; mounted only until it has landed).
+const FlightTape3D = lazy(() => import('./FlightTape3D'))
 
 class BayBoundary extends Component<{ children: ReactNode; fallback: ReactNode }, { failed: boolean }> {
   state = { failed: false }
   static getDerivedStateFromError() { return { failed: true } }
   componentDidCatch(err: unknown) {
     console.warn('[CassettePlayer] 3D bay tape unavailable, using 2D:', err)
-    setTapes3d({ bayVisible: true }) // let the flight copy go
+    setTapes3d({ flightShown: true, landed: true, bayVisible: true }) // don't wait on a canvas that isn't coming
   }
   render() { return this.state.failed ? this.props.fallback : this.props.children }
 }
@@ -280,6 +282,7 @@ export function CassettePlayer() {
 
   const insertSourceRect = usePlayerStore((s) => s.insertSourceRect)
   const tapes3d = useTapes3d((s) => s.enabled)
+  const bayShown = useTapes3d((s) => s.bayVisible)
   // 3D bay shows the inserted tape, or (hidden, pre-warming) the selected one.
   const selectedCassette = useMusicStore((s) => s.cassettes[s.selectedCassetteIndex])
   const bayCassette = currentCassette ?? selectedCassette
@@ -537,9 +540,9 @@ export function CassettePlayer() {
 
         <img src={A.imgBackTape} alt="" className="np-back-tape" />
 
-        {/* In-bay cassette. 3D: the carousel canvas flies the tape in and hands
-            off to this canvas (no CSS FLIP). 2D: FLIP from the carousel position
-            via Framer Motion values. */}
+        {/* In-bay cassette. 3D: FlightTape3D flies the tape in from the carousel
+            (under the door, like the 2D FLIP) and hands off to BayTape3D. 2D:
+            FLIP from the carousel position via Framer Motion values. */}
         {tapes3d && bayCassette && (
           // Mounted (hidden) before insert so its canvas is warm — see BayTape3D.
           <div className="np-cassette-in-bay np-cassette-in-bay--3d" style={{ visibility: isInserted ? 'visible' : 'hidden' }}>
@@ -552,6 +555,14 @@ export function CassettePlayer() {
                 <BayTape3D cassette={bayCassette} reelSpeed={reelSpeed} active={isInserted} />
               </Suspense>
             </BayBoundary>
+            {/* Warm while the carousel is up; gone once the bay has taken over. */}
+            {!(isInserted && bayShown) && (
+              <BayBoundary fallback={null}>
+                <Suspense fallback={null}>
+                  <FlightTape3D cassette={bayCassette} />
+                </Suspense>
+              </BayBoundary>
+            )}
           </div>
         )}
         {!tapes3d && isInserted && currentCassette && (

@@ -4,11 +4,13 @@ import * as THREE from 'three'
 import type { Cassette } from '../types/music'
 import { usePlayerStore } from '../store/playerStore'
 import { carouselItems, getTapes3d, setTapes3d } from '../lib/tapes3d'
+import type { TapePose } from '../lib/tapes3d'
 import { TapeModel } from './tape3d/TapeModel'
 import { HALF_T, TAPE_H, TAPE_W } from './tape3d/shapes'
 import { StudioEnvironment } from './tape3d/lighting'
+import { StageLights } from './tape3d/stageLights'
 import { makeSilhouetteShadow } from './tape3d/silhouetteShadow'
-import { applyStageCamera, screenToWorld } from './tape3d/stage'
+import { applyStageCamera, screenToWorld, stagePxPerMm } from './tape3d/stage'
 import { preloadGenreArt, useGenreLook } from './tape3d/genreLooks'
 
 /**
@@ -19,18 +21,20 @@ import { preloadGenreArt, useGenreLook } from './tape3d/genreLooks'
  * arrows / keyboard / insert keep working exactly as before. Extra: the
  * focused tape tilts toward the mouse.
  *
- * Insert: the lifted tape keeps flying after the DOM carousel unmounts — into
- * the bay rect over 300 ms (the old FLIP's timing + ease) — then hands off to
- * the bay canvas (same stage projection → pixel-identical) and disappears.
+ * Insert: the lifted tape's flight into the bay is drawn by FlightTape3D,
+ * INSIDE the player (so it passes under the open door like the 2D tape did).
+ * This canvas parks a copy at the lifted pose until that one has drawn.
+ *
+ * Shown (DOM tapes hidden) once every genre artwork is loaded + measured, so
+ * the tapes never flash grey.
  */
 const SHADOW_LAYER = 1
 const MARGIN_PX = 260 // keep tapes mounted a little beyond the viewport edges
 const TILT_MAX = THREE.MathUtils.degToRad(12)
 const TILT_RANGE_PX = 420
-const FLIGHT_S = 0.3
-const LANDING_TIMEOUT_S = 0.8 // drop the flight copy even if the bay never reports in
+const PARK_TIMEOUT_S = 0.6 // drop the parked copy even if the flight canvas never reports in
 
-interface Pose { px: number; py: number; s: number; rotX: number; rotZ: number; o: number }
+type Pose = TapePose
 
 export default function CarouselTapes3D({ onReady }: { onReady: () => void }) {
   const [ready, setReady] = useState(false)
@@ -39,9 +43,15 @@ export default function CarouselTapes3D({ onReady }: { onReady: () => void }) {
       <Canvas
         dpr={[1, 2]}
         shadows="soft"
+        // R3F sets pointer-events: auto on its container — this canvas covers
+        // the player while a tape plays, so it must never take clicks.
+        style={{ pointerEvents: 'none' }}
         gl={{ antialias: true, alpha: true, toneMapping: THREE.NeutralToneMapping }}
         onCreated={(state) => {
-          requestAnimationFrame(() => requestAnimationFrame(() => { setReady(true); onReady() }))
+          const timeout = new Promise((r) => setTimeout(r, 2500))
+          Promise.race([preloadGenreArt(), timeout]).then(() => {
+            requestAnimationFrame(() => requestAnimationFrame(() => { setReady(true); onReady() }))
+          })
           if (import.meta.env.DEV) Object.assign(window, { __carousel3d: state })
         }}
       >
@@ -77,7 +87,6 @@ function readPose(key: string, wrapperOpacity: number): Pose | null {
 
 function CarouselScene() {
   const size = useThree((s) => s.size)
-  useEffect(() => { preloadGenreArt() }, [])
 
   // Which items are near the viewport (mounted as 3D tapes).
   const [visible, setVisible] = useState<{ key: string; cassette: Cassette }[]>([])
@@ -93,7 +102,7 @@ function CarouselScene() {
   }, [])
 
   // Shadow on the "wall": all tapes' silhouettes in one pass (2D: drop-shadow(0 45px 60px .55)).
-  const ppmNow = size.height ? Math.round(size.height * 0.22 * 550 / 342) / TAPE_W : 3
+  const ppmNow = size.height ? stagePxPerMm(size.height) : 3
   const wall = useMemo(() => makeSilhouetteShadow({
     facing: 'wall', layer: SHADOW_LAYER, span: size.width / ppmNow + 80, spanY: size.height / ppmNow + 80,
     sigma: 30 / ppmNow, res: 192,
@@ -101,28 +110,35 @@ function CarouselScene() {
   useEffect(() => () => wall.dispose(), [wall])
   const wallMesh = useRef<THREE.Mesh>(null)
 
-  // Insert flight.
+  // Insert: start the flight (drawn under the player's door by FlightTape3D)
+  // and park a copy of the lifted tape here until that canvas has drawn.
   const inserted = usePlayerStore((s) => s.isInserted)
   const current = usePlayerStore((s) => s.currentCassette)
-  const [flight, setFlight] = useState<{ cassette: Cassette; from: Pose; t0: number } | null>(null)
+  const [parked, setParked] = useState<{ cassette: Cassette; from: Pose; t0: number } | null>(null)
   const prevInserted = useRef(inserted)
   useEffect(() => {
     if (inserted && !prevInserted.current && current) {
-      const from = [...poses.current.values()].find((p) => p.insertTarget && p.cassette.id === current.id)
-      if (from) setFlight({ cassette: current, from, t0: performance.now() / 1000 })
-      else setTapes3d({ landed: true }) // nothing to fly (shouldn't happen): just show the bay
+      const hit = [...poses.current.values()].find((p) => p.insertTarget && p.cassette.id === current.id)
+      if (hit) {
+        const from: Pose = { px: hit.px, py: hit.py, s: hit.s, rotX: hit.rotX, rotZ: hit.rotZ, o: hit.o }
+        const flight = { cassette: current, from, t0: performance.now() / 1000 }
+        setTapes3d({ flight, flightShown: false, landed: false, bayVisible: false })
+        setParked(flight)
+      } else {
+        setTapes3d({ flight: null, landed: true }) // nothing to fly (shouldn't happen): just show the bay
+      }
     }
     if (!inserted && prevInserted.current) {
-      setFlight(null)
-      setTapes3d({ landed: false, bayVisible: false })
+      setParked(null)
+      setTapes3d({ flight: null, flightShown: false, landed: false, bayVisible: false })
     }
     prevInserted.current = inserted
   }, [inserted, current])
 
-  // Nothing to draw while a tape sits in the player (after its flight): stop
-  // redrawing the full-screen canvas until it's ejected.
+  // Nothing to draw while a tape sits in the player: stop redrawing the
+  // full-screen canvas until it's ejected.
   const setFrameloop = useThree((st) => st.setFrameloop)
-  useEffect(() => { setFrameloop(inserted && !flight ? 'demand' : 'always') }, [inserted, flight, setFrameloop])
+  useEffect(() => { setFrameloop(inserted && !parked ? 'demand' : 'always') }, [inserted, parked, setFrameloop])
 
   useFrame((state) => {
     // The DOM carousel wrapper fades in on eject — follow it.
@@ -148,7 +164,7 @@ function CarouselScene() {
     // Shadow pass (after the tapes' own frames have placed them).
     wall.update(state.gl, state.scene)
     if (wallMesh.current) {
-      const ppm = state.size.height ? Math.round(state.size.height * 0.22 * 550 / 342) / TAPE_W : 3
+      const ppm = state.size.height ? stagePxPerMm(state.size.height) : 3
       wallMesh.current.position.set(0, -45 / ppm, -HALF_T - 30)
       const m = wallMesh.current.material as THREE.MeshBasicMaterial
       m.opacity = 0.55
@@ -159,31 +175,13 @@ function CarouselScene() {
     <>
       <StageCamera />
       <StudioEnvironment />
-      {/* Key + fill sit well off the viewing axis: with a narrow lens every flat
-          face reflects a near-axis light uniformly, which filmed dark shells grey. */}
-      <directionalLight
-        position={[-260, 420, 240]}
-        intensity={1.9}
-        color="#fff4ea"
-        castShadow
-        shadow-mapSize={[2048, 2048]}
-        shadow-camera-left={-320}
-        shadow-camera-right={320}
-        shadow-camera-top={220}
-        shadow-camera-bottom={-220}
-        shadow-camera-near={100}
-        shadow-camera-far={1200}
-        shadow-bias={-0.0004}
-        shadow-normalBias={0.04}
-        shadow-radius={3}
-      />
-      <directionalLight position={[300, -150, 150]} intensity={0.6} color="#eef3ff" />
+      <StageLights />
       {/* Slightly larger than the viewport: it sits behind the tapes, so perspective shrinks it. */}
       <mesh ref={wallMesh} geometry={wall.planeGeo} material={wall.planeMat} scale={1.04} renderOrder={-1} />
       {visible.map(({ key, cassette }) => (
         <CarouselTape key={key} itemKey={key} cassette={cassette} poses={poses} pointer={pointer} wrapperOpacity={wrapperOpacity} />
       ))}
-      {flight && <FlightTape key={flight.cassette.id + flight.t0} {...flight} onDone={() => setFlight(null)} />}
+      {parked && <ParkedTape key={parked.cassette.id + parked.t0} {...parked} onDone={() => setParked(null)} />}
     </>
   )
 }
@@ -221,7 +219,7 @@ function CarouselTape({ itemKey, cassette, poses, pointer, wrapperOpacity }: {
     if (!pose || !h) { g.visible = false; return }
     poses.current.set(itemKey, { ...pose, cassette, insertTarget: h.insertTarget })
     const { width: vw, height: vh } = state.size
-    const ppm = Math.round(vh * 0.22 * 550 / 342) / TAPE_W
+    const ppm = stagePxPerMm(vh)
     const [x, y] = screenToWorld(pose.px, pose.py, vw, vh, ppm)
     g.visible = pose.o > 0.002
     g.position.set(x, y, 0)
@@ -250,43 +248,23 @@ function CarouselTape({ itemKey, cassette, poses, pointer, wrapperOpacity }: {
   )
 }
 
-const easeOut = (t: number) => 1 - Math.pow(1 - t, 2.2) // ≈ cubic-bezier(0, 0, 0.58, 1)
-
-function FlightTape({ cassette, from, t0, onDone }: { cassette: Cassette; from: Pose; t0: number; onDone: () => void }) {
+/** The inserted tape, held at its lifted pose until the flight canvas has drawn it. */
+function ParkedTape({ cassette, from, t0, onDone }: { cassette: Cassette; from: Pose; t0: number; onDone: () => void }) {
   const look = useGenreLook(cassette)
   const group = useRef<THREE.Group>(null)
-  const landedAt = useRef<number | null>(null)
+  const done = useRef(false)
 
   useFrame((state) => {
     const g = group.current
-    if (!g) return
+    if (!g || done.current) return
     const { width: vw, height: vh } = state.size
-    const ppm = Math.round(vh * 0.22 * 550 / 342) / TAPE_W
-    // Target: the in-bay cassette box (no CSS FLIP transforms in 3D mode).
-    const bay = document.querySelector('.np-cassette-in-bay') as HTMLElement | null
-    const r = bay?.getBoundingClientRect()
-    const to = r && r.width > 0
-      ? { px: r.left + r.width / 2, py: r.top + r.height / 2, s: r.width / (ppm * TAPE_W) }
-      : { px: from.px, py: from.py, s: from.s }
-    const now = performance.now() / 1000
-    // Dev: `window.__flightSlowmo = 10` to inspect the flight frame by frame.
-    const slow = import.meta.env.DEV ? Number((window as unknown as { __flightSlowmo?: number }).__flightSlowmo ?? 1) : 1
-    const k = easeOut(THREE.MathUtils.clamp((now - t0) / (FLIGHT_S * slow), 0, 1))
-    const px = THREE.MathUtils.lerp(from.px, to.px, k)
-    const py = THREE.MathUtils.lerp(from.py, to.py, k)
-    const s = THREE.MathUtils.lerp(from.s, to.s, k)
-    const [x, y] = screenToWorld(px, py, vw, vh, ppm)
+    const ppm = stagePxPerMm(vh)
+    const [x, y] = screenToWorld(from.px, from.py, vw, vh, ppm)
     g.position.set(x, y, 0)
-    g.scale.setScalar(s)
-    g.rotation.set(-from.rotX * (1 - k), 0, -from.rotZ * (1 - k))
-
-    if (k >= 1 && landedAt.current === null) {
-      landedAt.current = now
-      setTapes3d({ landed: true })
-    }
-    // Hand-off: the bay canvas draws the same pixels; drop this copy once it has.
-    const keep = import.meta.env.DEV && (window as unknown as { __keepFlight?: boolean }).__keepFlight
-    if (!keep && landedAt.current !== null && (getTapes3d().bayVisible || now - landedAt.current > LANDING_TIMEOUT_S)) {
+    g.scale.setScalar(from.s)
+    g.rotation.set(-from.rotX, 0, -from.rotZ)
+    if (getTapes3d().flightShown || performance.now() / 1000 - t0 > PARK_TIMEOUT_S) {
+      done.current = true
       g.visible = false
       onDone()
     }

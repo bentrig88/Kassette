@@ -18,6 +18,7 @@ void import('./components/LoadingTape3D')
 void import('./components/AuthHero3D')
 void import('./components/CarouselTapes3D')
 void import('./components/BayTape3D')
+void import('./components/FlightTape3D')
 
 const root = createRoot(document.getElementById('root')!)
 

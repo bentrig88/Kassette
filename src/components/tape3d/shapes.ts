@@ -181,3 +181,21 @@ export function trapezoidShape(): THREE.Shape {
   const s = roundedPolygon(new THREE.Shape(), pts, [0.2, 0.2, 1.4, 1.4])
   return addThroughHoles(s, { bottom: true })
 }
+
+/**
+ * Second UV set mapping a face's (x, y) onto the artwork (0–1 across the
+ * 100 × 63 body). Back-facing caps are mirrored so side B reads correctly from
+ * behind; side walls get whatever (their material has no artwork).
+ */
+export function addArtUV<T extends THREE.BufferGeometry>(g: T): T {
+  const pos = g.attributes.position as THREE.BufferAttribute
+  const nor = g.attributes.normal as THREE.BufferAttribute
+  const uv1 = new Float32Array(pos.count * 2)
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i)
+    uv1[i * 2] = nor.getZ(i) < -0.5 ? 0.5 - x / TAPE_W : 0.5 + x / TAPE_W
+    uv1[i * 2 + 1] = 0.5 + y / TAPE_H
+  }
+  g.setAttribute('uv1', new THREE.BufferAttribute(uv1, 2))
+  return g
+}

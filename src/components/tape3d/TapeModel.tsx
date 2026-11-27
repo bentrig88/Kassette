@@ -3,12 +3,14 @@ import type { MutableRefObject } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import {
-  HALF_T, REEL_X, REEL_Y, SCREWS, STICKER, TAPE_H, WINDOW,
+  HALF_T, REEL_X, REEL_Y, SCREWS, STICKER, TAPE_H, WINDOW, addArtUV,
   CORNER_R, TAPE_W, circle, extrude, labelRidgeShape, reelPlateauShape, roundedRect, shellShape, trapezoidShape,
 } from './shapes'
 import {
   makeBackLabelTexture, makeGrainTexture, makeHeadOpeningsTexture, makeImageTexture, makePackTexture, makeScaleTexture,
 } from './textures'
+import type { ArtTemplate } from './artTemplate'
+import { genreShell } from './genreShell'
 
 /**
  * Procedural compact cassette (mm units, faces at z = ±HALF_T).
@@ -25,11 +27,16 @@ export interface TapeLook {
   shellMap?: THREE.Texture | null
   roughness?: number
   /**
-   * Genre artwork (a flattened body image on the shared 1115×700 template),
+   * Genre artwork (a flattened body image, 1115×700 over the 100 × 63 body),
    * projected onto both faces through the `uv1` channel — side B mirrored so it
    * reads correctly from behind. Edges/hole walls use `shellColor`.
    */
   art?: THREE.Texture | null
+  /**
+   * The artwork's measured outline / holes / hubs: the genre shell is cut to
+   * match the print exactly (without it, the default layout is used).
+   */
+  template?: ArtTemplate | null
   /** Genre sticker (bars, "A", genre, track count) — a decal on side A. */
   sticker?: THREE.Texture | null
   /**
@@ -45,8 +52,8 @@ interface Props {
   /**
    * 'loading' (default): live LCD label, side-B label, loading bar, wordmark,
    * screws. 'plain': a bare moulded shell like the sign-in photo's tape.
-   * 'genre': artwork faces + sticker + screws (no label rim / scale: the
-   * artwork carries its own).
+   * 'genre': artwork faces + sticker, shell cut to the artwork (no mouldings,
+   * screws, label rim or scale: the artwork prints its own).
    */
   variant?: 'loading' | 'plain' | 'genre'
   /** 0–1. Drives the loading bar AND winds the tape from the right pack onto the left one. */
@@ -117,24 +124,6 @@ function setCapOuter(g: THREE.BufferGeometry, r: number) {
     pos.setXY(i, x * k, y * k)
   }
   pos.needsUpdate = true
-}
-
-/**
- * Second UV set mapping a face's (x, y) onto the artwork (0–1 across the
- * 100 × 63 body). Back-facing caps are mirrored so side B reads correctly from
- * behind; side walls get whatever (their material has no artwork).
- */
-function addArtUV(g: THREE.BufferGeometry) {
-  const pos = g.attributes.position as THREE.BufferAttribute
-  const nor = g.attributes.normal as THREE.BufferAttribute
-  const uv1 = new Float32Array(pos.count * 2)
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), y = pos.getY(i)
-    uv1[i * 2] = nor.getZ(i) < -0.5 ? 0.5 - x / TAPE_W : 0.5 + x / TAPE_W
-    uv1[i * 2 + 1] = 0.5 + y / TAPE_H
-  }
-  g.setAttribute('uv1', new THREE.BufferAttribute(uv1, 2))
-  return g
 }
 
 // ── Shared resources (built once, never disposed: a few hundred KB) ─────────
@@ -276,9 +265,11 @@ function shellMaterials(look: TapeLook, grain: THREE.Texture) {
   if (!look.art) return { shell: edge, edge }
   // Artwork faces: the print already carries the photo's lighting, so keep
   // specular low — a strong key reflection would film dark shells grey.
+  // alphaTest: the artwork's own holes / outline stay open even where the
+  // shell's (measured, simplified) contour leaves a sliver of face.
   const shell = new THREE.MeshPhysicalMaterial({
     map: look.art, roughness: 0.5, specularIntensity: 0.45, clearcoat: 0.12, clearcoatRoughness: 0.35,
-    bumpMap: grain, bumpScale: 0.2,
+    bumpMap: grain, bumpScale: 0.2, alphaTest: 0.5,
   })
   return { shell, edge }
 }
@@ -291,6 +282,15 @@ export function TapeModel({
   const genre = variant === 'genre'
   const clear = genre && !!look.art && !!look.clear
   const { geo, base, grain } = shared()
+  // Genre shells are cut to their artwork (holes, outline, hub positions).
+  const tpl = genre ? look.template ?? null : null
+  const gs = useMemo(() => (tpl ? genreShell(tpl) : null), [tpl])
+  const hubs: [number, number][] = tpl
+    ? tpl.hubs.map((h) => [h.x, h.y] as [number, number])
+    : [[-REEL_X, REEL_Y], [REEL_X, REEL_Y]]
+  const win = tpl
+    ? (tpl.window && gs?.windowPlane && !clear ? { plane: gs.windowPlane, cx: tpl.window.cx, cy: tpl.window.cy } : null)
+    : { plane: geo.windowPlane, cx: WINDOW.cx, cy: WINDOW.cy }
 
   // Per-instance materials (clones share shaders + textures).
   const mats = useMemo<Mats>(() => {
@@ -354,7 +354,7 @@ export function TapeModel({
       m.receiveShadow = true
       m.castShadow = mat.depthWrite !== false && !mat.transparent
     })
-  }, [])
+  }, [gs, clear])
 
   const leftReel = useRef<THREE.Group>(null)
   const rightReel = useRef<THREE.Group>(null)
@@ -409,7 +409,7 @@ export function TapeModel({
   })
 
   const reel = (side: 0 | 1) => (
-    <group position={[side === 0 ? -REEL_X : REEL_X, REEL_Y, 0]}>
+    <group position={[hubs[side][0], hubs[side][1], 0]}>
       <group ref={side === 0 ? leftReel : rightReel}>
         <mesh geometry={geo.hub} material={mats.hub} />
         {[0, 1, 2, 3, 4, 5].map((k) => (
@@ -429,11 +429,11 @@ export function TapeModel({
   const face = (side: 'A' | 'B') => (
     <group rotation={[0, side === 'B' ? Math.PI : 0, 0]}>
       {!genre && <mesh geometry={geo.ridge} material={mats.shell} position={[0, 0, FACE - 0.2]} />}
-      {/* (A clear shell is flat-faced; its artwork shows the details.) */}
-      {!clear && <mesh geometry={geo.plateau} material={faceMats} position={[0, 0, PLATEAU_TOP - 0.7]} />}
-      {!clear && <mesh geometry={geo.trapezoid} material={faceMats} position={[0, 0, FACE - 0.2]} />}
+      {/* (Genre faces are flat: the artwork prints its own mouldings + screws.) */}
+      {!genre && <mesh geometry={geo.plateau} material={faceMats} position={[0, 0, PLATEAU_TOP - 0.7]} />}
+      {!genre && <mesh geometry={geo.trapezoid} material={faceMats} position={[0, 0, FACE - 0.2]} />}
 
-      {!plain && SCREWS.map(([x, y], i) => (
+      {!plain && !genre && SCREWS.map(([x, y], i) => (
         <group key={i} position={[x, y, FACE]} rotation={[0, 0, 0.35 + i * 0.9 + (side === 'B' ? 0.6 : 0)]}>
           <mesh geometry={geo.screwWell} material={mats.well} position={[0, 0, 0.02]} />
           <mesh geometry={geo.screwHead} material={mats.screw} />
@@ -479,9 +479,9 @@ export function TapeModel({
         <>
           {/* Clear shell: see-through faces (back first, front last — blended
               over the interior) + clear side walls; no solid fill. */}
-          <mesh geometry={geo.clearBack} material={mats.shell} position={[0, 0, -FACE]} renderOrder={3} />
-          <mesh geometry={geo.shell} material={[mats.hidden, mats.edge]} position={[0, 0, -HALF_T]} renderOrder={4} />
-          <mesh geometry={geo.clearFront} material={mats.shell} position={[0, 0, FACE]} renderOrder={5} />
+          <mesh geometry={gs?.clearBack ?? geo.clearBack} material={mats.shell} position={[0, 0, -FACE]} renderOrder={3} />
+          <mesh geometry={gs?.clearWalls ?? geo.shell} material={[mats.hidden, mats.edge]} position={[0, 0, -HALF_T]} renderOrder={4} />
+          <mesh geometry={gs?.clearFront ?? geo.clearFront} material={mats.shell} position={[0, 0, FACE]} renderOrder={5} />
           {/* Interior: guide rollers, pressure pad on its leaf spring, tape path */}
           {ROLLERS.map(([x, y]) => (
             <group key={x} position={[x, y, 0]}>
@@ -505,8 +505,8 @@ export function TapeModel({
       ) : (
         <>
           {/* Shell: one solid piece + hairline moulding seam around the sides */}
-          <mesh geometry={geo.shell} material={faceMats} position={[0, 0, -HALF_T]} />
-          <mesh geometry={geo.seam} material={mats.seam} />
+          <mesh geometry={gs?.shell ?? geo.shell} material={faceMats} position={[0, 0, -HALF_T]} />
+          <mesh geometry={gs?.seam ?? geo.seam} material={mats.seam} />
         </>
       )}
 
@@ -518,11 +518,15 @@ export function TapeModel({
       {reel(1)}
 
       {/* Window glazing, front and back */}
-      <mesh geometry={geo.windowPlane} material={mats.glass} position={[WINDOW.cx, WINDOW.cy, FACE - 0.4]} renderOrder={2} />
-      <mesh geometry={geo.windowPlane} material={mats.glass} position={[WINDOW.cx, WINDOW.cy, -FACE + 0.4]} rotation={[0, Math.PI, 0]} renderOrder={1} />
+      {win && (
+        <>
+          <mesh geometry={win.plane} material={mats.glass} position={[win.cx, win.cy, FACE - 0.4]} renderOrder={2} />
+          <mesh geometry={win.plane} material={mats.glass} position={[win.cx, win.cy, -FACE + 0.4]} rotation={[0, Math.PI, 0]} renderOrder={1} />
+        </>
+      )}
 
       {/* Bottom edge: head + pinch-roller openings with the tape across them */}
-      <mesh geometry={geo.headPlane} material={mats.head} position={[0, -TAPE_H / 2 - 0.03, 0]} rotation={[Math.PI / 2, 0, 0]} />
+      <mesh geometry={geo.headPlane} material={mats.head} position={[0, (tpl ? tpl.minY : -TAPE_H / 2) - 0.03, 0]} rotation={[Math.PI / 2, 0, 0]} />
     </group>
   )
 }
