@@ -24,6 +24,7 @@ import { SceneBackground } from './components/SceneBackground'
 import { LoadingScreen } from './components/LoadingScreen'
 import { VhsOverlay } from './components/VhsOverlay'
 import { VhsDebug } from './components/VhsDebug'
+import { Tape3dToggle } from './components/Tape3dToggle'
 import { useVhsParams } from './hooks/useVhsParams'
 import './index.css'
 
@@ -245,6 +246,8 @@ export default function App() {
           Animated only on the auth state; static on loading + player screens. */}
       <VhsOverlay animate={!isAuthenticated} />
       <VhsDebug vals={vhsVals} onChange={setVhs} />
+      {/* EXPERIMENT: 2D/3D loading-tape switch (bottom-right, left of ⚙) */}
+      <Tape3dToggle />
     </>
   )
 }

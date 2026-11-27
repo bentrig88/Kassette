@@ -1,0 +1,271 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import * as THREE from 'three'
+import logoUrl from '../assets/auth/auth-logo.svg'
+import type { ScreenMeta, ScreenTrack } from './TrackScreen'
+import { TapeModel } from './tape3d/TapeModel'
+import type { TapeLook } from './tape3d/TapeModel'
+import { HALF_T, TAPE_H, TAPE_W } from './tape3d/shapes'
+import { drawLcd, makeLcdCanvas, makeShadowTexture } from './tape3d/textures'
+import type { LcdData } from './tape3d/textures'
+
+/**
+ * EXPERIMENT — 3D version of the loading-screen tape (LoadingTape). Lazy
+ * chunk: only fetched when the dev 2D/3D toggle is on, so three.js never
+ * touches the main bundle.
+ *
+ * Occupies the same 495×330 slot as the 2D tape (so the loading screen's
+ * layout is unchanged); the WebGL canvas overhangs it by PAD_PX on every side
+ * for the shadow and the mouse tilt. The drift/rotate that framer-motion
+ * applies to the 2D tape runs inside the scene instead, so the shadow stays
+ * put on the "wall" while the tape moves.
+ */
+export interface LoadingTape3DProps {
+  progress: number // 0–1
+  now: ScreenTrack | null
+  next: ScreenTrack | null
+  nowMeta: ScreenMeta | null
+  nextMeta: ScreenMeta | null
+  /** Shadow fades in with the concrete phase, like the 2D drop-shadow. */
+  shadow: boolean
+  look?: TapeLook
+}
+
+const TAPE_PX = 495                    // .loading-tape --cw
+const PX_PER_MM = TAPE_PX / TAPE_W
+const PAD_PX = 180
+const FOV = 18
+const MAX_TILT = THREE.MathUtils.degToRad(9)
+const RED: TapeLook = { shellColor: '#ff1010' }
+
+// 2D: drop-shadow(0 40px 55px rgba(0,0,0,0.5))
+const SHADOW_DROP = 40 / PX_PER_MM
+const SHADOW_BLUR = 55 / PX_PER_MM
+const SHADOW_OPACITY = 0.5
+const SHADOW_Z = -HALF_T - 8
+const SHADOW_MARGIN = 28
+
+export default function LoadingTape3D(props: LoadingTape3DProps) {
+  const [ready, setReady] = useState(false)
+  return (
+    <div className="loading-tape loading-tape--3d">
+      <div
+        className="loading-tape-3d-canvas"
+        style={{ inset: -PAD_PX, opacity: ready ? 1 : 0 }}
+      >
+        <Canvas
+          dpr={[1, 2]}
+          shadows="soft"
+          gl={{ antialias: true, alpha: true, toneMapping: THREE.NeutralToneMapping }}
+          camera={{ fov: FOV, near: 50, far: 3000, position: [0, 0, 500] }}
+          onCreated={(state) => {
+            requestAnimationFrame(() => setReady(true))
+            // Dev handle for perf / visual debugging from the console.
+            if (import.meta.env.DEV) Object.assign(window, { __tape3d: state })
+          }}
+        >
+          <Scene {...props} />
+        </Canvas>
+      </div>
+    </div>
+  )
+}
+
+/** Keeps the tape's FRONT FACE exactly TAPE_PX wide on screen at any canvas size. */
+function CameraRig() {
+  const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera
+  const height = useThree((s) => s.size.height)
+  useEffect(() => {
+    const visH = height / PX_PER_MM
+    const d = visH / 2 / Math.tan(THREE.MathUtils.degToRad(FOV / 2))
+    camera.position.set(0, 0, d + HALF_T)
+    camera.lookAt(0, 0, 0)
+    camera.updateProjectionMatrix()
+  }, [camera, height])
+  return null
+}
+
+/**
+ * Procedural studio lighting baked to an env map (no HDRI download). The
+ * camera-facing wall carries a top-bright → bottom-dark gradient: the tape's
+ * face reflects it as a soft sheen that slides as the tape tilts. A soft box
+ * overhead and two side strips put highlights on the bevels; the room is dim
+ * so recesses stay readable.
+ */
+function StudioEnvironment() {
+  const gl = useThree((s) => s.gl)
+  const scene = useThree((s) => s.scene)
+  useEffect(() => {
+    const env = new THREE.Scene()
+    env.background = new THREE.Color('#2b2725')
+    const disposables: { dispose: () => void }[] = []
+    const panel = (w: number, h: number, pos: [number, number, number], intensity: number, color = '#ffffff', map?: THREE.Texture) => {
+      const geo = new THREE.PlaneGeometry(w, h)
+      const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(intensity), map: map ?? null, side: THREE.DoubleSide })
+      const m = new THREE.Mesh(geo, mat)
+      m.position.set(...pos)
+      m.lookAt(0, 0, 0)
+      env.add(m)
+      disposables.push(geo, mat)
+    }
+    // Camera-side gradient wall (what the face mostly reflects).
+    const gc = document.createElement('canvas')
+    gc.width = 4; gc.height = 256
+    const g2 = gc.getContext('2d')!
+    const grad = g2.createLinearGradient(0, 0, 0, 256)
+    grad.addColorStop(0, '#ffffff')
+    grad.addColorStop(0.3, '#9a9a9a')
+    grad.addColorStop(0.5, '#262626')
+    grad.addColorStop(1, '#0c0c0c')
+    g2.fillStyle = grad
+    g2.fillRect(0, 0, 4, 256)
+    const gradTex = new THREE.CanvasTexture(gc)
+    gradTex.colorSpace = THREE.SRGBColorSpace
+    disposables.push(gradTex)
+
+    panel(16, 10, [0, 0.6, 7], 0.7, '#ffffff', gradTex)  // camera-side sweep
+    panel(10, 4, [0, 7, 2], 2.6)                          // overhead soft box
+    panel(1.6, 8, [-8, 1, 2.5], 2.0, '#fff3e6')           // left strip (warm)
+    panel(1.6, 8, [8, 0, 2.5], 1.0, '#e8f0ff')            // right strip (cool)
+    panel(14, 8, [0, 0, -8], 0.15)                        // back wall
+    const pmrem = new THREE.PMREMGenerator(gl)
+    const rt = pmrem.fromScene(env, 0.02)
+    applyEnvironment(scene, rt.texture)
+    disposables.forEach((d) => d.dispose())
+    return () => {
+      applyEnvironment(scene, null)
+      rt.dispose()
+      pmrem.dispose()
+    }
+  }, [gl, scene])
+  return null
+}
+
+function KeyLight() {
+  const light = useMemo(() => {
+    const l = new THREE.SpotLight('#fff4ea', 380, 0, 0.62, 0.85, 1)
+    l.position.set(-55, 85, 125)
+    l.castShadow = true
+    l.shadow.mapSize.set(2048, 2048)
+    l.shadow.camera.near = 60
+    l.shadow.camera.far = 400
+    l.shadow.bias = -0.0003
+    l.shadow.normalBias = 0.03
+    l.shadow.radius = 3
+    return l
+  }, [])
+  useEffect(() => () => light.dispose(), [light])
+  // target stays at the origin (default), where the tape sits.
+  return <primitive object={light} />
+}
+
+// three.js objects are mutable by design; these helpers keep those writes out
+// of component bodies (react-hooks/immutability is about React values).
+function applyEnvironment(scene: THREE.Scene, tex: THREE.Texture | null) {
+  scene.environment = tex
+}
+function paintLcd(lcd: { ctx: CanvasRenderingContext2D; tex: THREE.CanvasTexture }, data: LcdData) {
+  drawLcd(lcd.ctx, data)
+  lcd.tex.needsUpdate = true
+}
+
+function useFontReady(font: string) {
+  const [ready, setReady] = useState(false)
+  useEffect(() => {
+    let alive = true
+    document.fonts.load(font).then(() => { if (alive) setReady(true) }, () => {})
+    return () => { alive = false }
+  }, [font])
+  return ready
+}
+
+function Scene({ progress, now, next, nowMeta, nextMeta, shadow, look = RED }: LoadingTape3DProps) {
+  // LCD: TrackScreen's layout redrawn into a canvas texture whenever the
+  // cycling tracks change (every 450ms) or Kode Mono finishes loading.
+  const lcd = useMemo(() => {
+    const { c, ctx } = makeLcdCanvas()
+    const tex = new THREE.CanvasTexture(c)
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.anisotropy = 8
+    return { ctx, tex }
+  }, [])
+  const fontReady = useFontReady('400 11px "Kode Mono"')
+  useEffect(() => {
+    paintLcd(lcd, { now, next, nowMeta, nextMeta, nowMetaFallback: '—' })
+  }, [lcd, now, next, nowMeta, nextMeta, fontReady])
+  useEffect(() => () => lcd.tex.dispose(), [lcd])
+
+  const shadowRes = useMemo(() => {
+    const w = TAPE_W + SHADOW_MARGIN * 2, h = TAPE_H + SHADOW_MARGIN * 2
+    const tex = makeShadowTexture(w, h, TAPE_W, TAPE_H, SHADOW_BLUR)
+    const mat = new THREE.MeshBasicMaterial({ map: tex, color: '#000', transparent: true, opacity: 0, depthWrite: false, toneMapped: false })
+    const geo = new THREE.PlaneGeometry(w, h)
+    return { tex, mat, geo }
+  }, [])
+  useEffect(() => () => { shadowRes.tex.dispose(); shadowRes.mat.dispose(); shadowRes.geo.dispose() }, [shadowRes])
+
+  // Mouse tilt target, in −1…1 around the viewport centre (where the tape sits).
+  const mouse = useRef({ x: 0, y: 0 })
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const onMove = (e: PointerEvent) => {
+      mouse.current.x = (e.clientX / window.innerWidth) * 2 - 1
+      mouse.current.y = -((e.clientY / window.innerHeight) * 2 - 1)
+    }
+    window.addEventListener('pointermove', onMove)
+    return () => window.removeEventListener('pointermove', onMove)
+  }, [])
+
+  const drift = useRef<THREE.Group>(null)
+  const tilt = useRef<THREE.Group>(null)
+  const shadowMesh = useRef<THREE.Mesh>(null)
+  const shadowOn = useRef(shadow)
+  useEffect(() => { shadowOn.current = shadow }, [shadow])
+
+  useFrame((state, dtRaw) => {
+    const dt = Math.min(dtRaw, 0.1)
+    const t = state.clock.elapsedTime
+    // Same keyframes/periods as the 2D tape's framer-motion drift
+    // (repeatType 'reverse', easeInOut ≈ half-cosine).
+    const yoyo = (period: number, a: number, b: number) => {
+      const u = (t / period) % 2
+      const f = u < 1 ? u : 2 - u
+      return a + (b - a) * (1 - Math.cos(Math.PI * f)) / 2
+    }
+    const g = drift.current, tg = tilt.current, s = shadowMesh.current
+    if (!g || !tg || !s) return
+    g.position.x = yoyo(5, -10, 12) / PX_PER_MM
+    g.position.y = -yoyo(6, -8, 10) / PX_PER_MM       // CSS y is down
+    g.rotation.z = -THREE.MathUtils.degToRad(yoyo(7, -2, 2.5)) // CSS rotate is clockwise
+
+    tg.rotation.y = THREE.MathUtils.damp(tg.rotation.y, mouse.current.x * MAX_TILT, 3, dt)
+    tg.rotation.x = THREE.MathUtils.damp(tg.rotation.x, -mouse.current.y * MAX_TILT, 3, dt)
+
+    // Shadow stays on the wall: follows the drift, slides a little against the tilt.
+    s.position.set(
+      g.position.x - tg.rotation.y * 18,
+      g.position.y - SHADOW_DROP + tg.rotation.x * 18,
+      SHADOW_Z,
+    )
+    s.rotation.z = g.rotation.z
+    const m = s.material as THREE.MeshBasicMaterial
+    m.opacity = THREE.MathUtils.damp(m.opacity, shadowOn.current ? SHADOW_OPACITY : 0, 5, dt)
+  })
+
+  return (
+    <>
+      <CameraRig />
+      <StudioEnvironment />
+      {/* Key: a close spot from top-left — its falloff across the face gives
+          the plastic a soft light-to-dark gradient instead of flat shading. */}
+      <KeyLight />
+      <directionalLight position={[90, -40, 120]} intensity={0.5} color="#eef3ff" />
+      <mesh ref={shadowMesh} geometry={shadowRes.geo} material={shadowRes.mat} scale={1.03} renderOrder={-1} />
+      <group ref={drift}>
+        <group ref={tilt}>
+          <TapeModel look={look} progress={progress} lcdTexture={lcd.tex} logoUrl={logoUrl} />
+        </group>
+      </group>
+    </>
+  )
+}

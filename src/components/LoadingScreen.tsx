@@ -1,9 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import type { Track } from '../types/music'
 import { buildNormalizer } from '../services/featureNormalize'
 import { useAssetPreloader } from '../hooks/useAssetPreloader'
+import { useTape3d } from '../hooks/useTape3d'
 import { LoadingTape } from './LoadingTape'
+
+// Lazy: three.js + R3F live in their own chunk, fetched only when the 3D
+// toggle is on (see useTape3d / Tape3dToggle).
+const LoadingTape3D = lazy(() => import('./LoadingTape3D'))
 import type { ScreenTrack, ScreenMeta } from './TrackScreen'
 import authBg from '../assets/auth/auth-background.webp'
 import { usePlayerStore } from '../store/playerStore'
@@ -27,6 +32,7 @@ function randInt(min: number, max: number) {
 
 export function LoadingScreen({ libraryProgress, libraryDone, tracksPool, firstBackgroundUrl, onComplete }: Props) {
   const featuresMap = usePlayerStore((s) => s.featuresMap)
+  const tape3d = useTape3d()
   const [phase, setPhase] = useState<'red' | 'concrete'>('red')
   const [exiting, setExiting] = useState(false)
   const [now, setNow] = useState<ScreenTrack | null>(null)
@@ -145,30 +151,54 @@ export function LoadingScreen({ libraryProgress, libraryDone, tracksPool, firstB
         <div className="ls-heading-main">BUILDING YOUR KASSETTES</div>
       </div>
 
-      {/* Tape — fades in on mount, drifts + rotates, shadow animates in on concrete. */}
-      <motion.div
-        className="ls-tape-wrap"
-        initial={{ opacity: 0 }}
-        animate={{
-          opacity: 1,
-          x: [-10, 12],
-          y: [-8, 10],
-          rotate: [-2, 2.5],
-        }}
-        transition={{
-          opacity: { duration: 0.6, ease: 'easeOut' },
-          x: { duration: 5, ease: 'easeInOut', repeat: Infinity, repeatType: 'reverse' },
-          y: { duration: 6, ease: 'easeInOut', repeat: Infinity, repeatType: 'reverse' },
-          rotate: { duration: 7, ease: 'easeInOut', repeat: Infinity, repeatType: 'reverse' },
-        }}
-      >
+      {/* Tape — fades in on mount, drifts + rotates, shadow animates in on concrete.
+          EXPERIMENT: with the dev 2D/3D toggle on, the lazy WebGL tape renders
+          instead; it runs the same drift + its own shadow inside the scene. */}
+      {tape3d ? (
         <motion.div
-          animate={{ filter: concrete ? 'drop-shadow(0 40px 55px rgba(0,0,0,0.5))' : 'drop-shadow(0 0px 0px rgba(0,0,0,0))' }}
+          key="tape-3d"
+          className="ls-tape-wrap"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
           transition={{ duration: 0.6, ease: 'easeOut' }}
         >
-          <LoadingTape progress={combined} now={now} next={next} nowMeta={nowMeta} nextMeta={nextMeta} />
+          <Suspense fallback={<div className="loading-tape" />}>
+            <LoadingTape3D
+              progress={combined}
+              now={now}
+              next={next}
+              nowMeta={nowMeta}
+              nextMeta={nextMeta}
+              shadow={concrete}
+            />
+          </Suspense>
         </motion.div>
-      </motion.div>
+      ) : (
+        <motion.div
+          key="tape-2d"
+          className="ls-tape-wrap"
+          initial={{ opacity: 0 }}
+          animate={{
+            opacity: 1,
+            x: [-10, 12],
+            y: [-8, 10],
+            rotate: [-2, 2.5],
+          }}
+          transition={{
+            opacity: { duration: 0.6, ease: 'easeOut' },
+            x: { duration: 5, ease: 'easeInOut', repeat: Infinity, repeatType: 'reverse' },
+            y: { duration: 6, ease: 'easeInOut', repeat: Infinity, repeatType: 'reverse' },
+            rotate: { duration: 7, ease: 'easeInOut', repeat: Infinity, repeatType: 'reverse' },
+          }}
+        >
+          <motion.div
+            animate={{ filter: concrete ? 'drop-shadow(0 40px 55px rgba(0,0,0,0.5))' : 'drop-shadow(0 0px 0px rgba(0,0,0,0))' }}
+            transition={{ duration: 0.6, ease: 'easeOut' }}
+          >
+            <LoadingTape progress={combined} now={now} next={next} nowMeta={nowMeta} nextMeta={nextMeta} />
+          </motion.div>
+        </motion.div>
+      )}
     </motion.div>
   )
 }

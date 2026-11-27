@@ -16,8 +16,29 @@ for (const url of [loadingTapeBody, imgLeftReelTape, imgRightReelTape, authLogo,
   new Image().src = url
 }
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-)
+// EXPERIMENT: warm the lazy 3D-tape chunk when the dev toggle is on, so it is
+// usually ready by the time the post-auth loading screen mounts.
+try {
+  if (localStorage.getItem('kassette-dbg-tape3d') === '1') void import('./components/LoadingTape3D')
+} catch { /* storage blocked */ }
+
+const root = createRoot(document.getElementById('root')!)
+
+// DEV ONLY: `/?tape-preview` shows the loading screen without signing in.
+// `import.meta.env.DEV` is a literal `false` in production builds, so this
+// branch (and the TapePreview chunk) is dropped entirely.
+if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('tape-preview')) {
+  import('./dev/TapePreview').then(({ TapePreview }) => {
+    root.render(
+      <StrictMode>
+        <TapePreview />
+      </StrictMode>,
+    )
+  })
+} else {
+  root.render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  )
+}

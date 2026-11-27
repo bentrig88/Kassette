@@ -598,6 +598,22 @@ input[type='range'] {
   align-items: flex-start;
 }
 
+/* 2D/3D loading-tape toggle — left of ⚙ (16 + 38 + 10 gap). Not above it:
+   ⚙'s panel opens upward from its button and would cover a stacked button. */
+.dbg-root--tape3d {
+  right: 64px;
+}
+.dbg-toggle--text {
+  font-family: 'Kode Mono', monospace;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+}
+.dbg-toggle--on {
+  background: rgba(226, 0, 37, 0.85);
+  border-color: rgba(255, 255, 255, 0.45);
+}
+
 .dbg-toggle {
   width: 38px;
   height: 38px;
@@ -2467,4 +2483,12 @@ input[type='range'] {
 .ls-tape-wrap {
   position: relative;
   z-index: 2;
+}
+
+/* Experimental 3D tape (LoadingTape3D): same 495×330 slot as the 2D tape;
+   the WebGL canvas overhangs it (inset set inline) for shadow + tilt. */
+.loading-tape-3d-canvas {
+  position: absolute;
+  pointer-events: none;
+  transition: opacity 0.4s ease-out;
 }
