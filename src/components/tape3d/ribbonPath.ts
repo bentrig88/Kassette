@@ -1,3 +1,5 @@
+import { PENCIL_R } from './Pencil'
+
 /**
  * Rest shape of the sign-in hero's loose tape, hand-placed against the photo
  * (see TapeRibbon for how it's used). 'L' = tape-local mm; 'P' = rest-pose mm
@@ -26,7 +28,9 @@ const P = (px: number, py: number, z: number): [number, number, number] =>
 
 /**
  * Hand-placed against the photo. Pencil hub = (21.3, 4) local, tip toward −z;
- * the visible face is the −z side (z = −4).
+ * the visible face is the −z side. Like the photo: the LEFT strand crosses in
+ * front of the face; the RIGHT strand runs behind the cassette, around its +x
+ * end, and comes forward to drape over the pencil before dropping to the coil.
  */
 /**
  * The coil: ~2 turns, rings shrinking as they stack downward, on an axis that
@@ -65,7 +69,8 @@ function cross(a: V3, b: V3): V3 { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0
 function norm(a: V3): V3 { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l] }
 
 export function defaultRibbonNodes(pencilX: number, pencilY: number): RibbonNode[] {
-  const wrapR = 4.5
+  // Hug the pencil: its hexagon circumradius + half the tape's thickness.
+  const wrapR = PENCIL_R + 0.18
   const wrap = (deg: number, z: number, k = F): RibbonNode => ({
     p: [pencilX + wrapR * Math.cos((deg * Math.PI) / 180), pencilY + wrapR * Math.sin((deg * Math.PI) / 180), z],
     up: [0, 0, 1],
@@ -92,22 +97,30 @@ export function defaultRibbonNodes(pencilX: number, pencilY: number): RibbonNode
     { p: P(622, 566, -4), up: null, tw: 30, s: 'P', k: 20 },
     // …then the coil (a loose helix, width along its axis), outer → inner → out again.
     ...coil(),
-    // Climbing back toward the pencil, twisting as it goes.
+    // Climbing back up to the pencil, twisting as it goes; the last run is
+    // straight and stiff (taut) so it meets the pencil on a tangent.
     { p: P(792, 548, -2), up: null, tw: 0, s: 'P', k: 22 },
-    { p: P(742, 500, -8), up: null, tw: -25, s: 'P', k: 30 },
-    { p: P(645, 455, -14), up: null, tw: 40, s: 'P', k: 45 },
-    { p: P(580, 398, -18), up: null, tw: 75, s: 'P', k: 70 },
-    { p: P(590, 322, -22), up: null, tw: 20, s: 'P', k: 120 },
-    // Over the pencil (rides with it), on the tip side of the visible face.
-    wrap(150, -24),
-    wrap(90, -24.6),
-    wrap(30, -25.2),
-    wrap(-30, -25.8),
-    wrap(-90, -26.4),
-    // Back up the face to the head edge and into the opening.
-    { p: [pencilX - 3, pencilY - 13, -13], up: [0, 0.2, 1], s: 'L', k: 300 },
-    { p: [12, -24, -9], up: [0, 0, 1], s: 'L', k: 400 },
-    { p: [9, -37, -3], up: [0, 0, 1], s: 'L', k: 600 },
+    { p: P(742, 500, -6), up: null, tw: -25, s: 'P', k: 30 },
+    { p: P(645, 455, -8), up: null, tw: 40, s: 'P', k: 45 },
+    { p: P(580, 398, -6), up: null, tw: 55, s: 'P', k: 70 },
+    { p: P(598, 322, -4.5), up: null, tw: 15, s: 'P', k: 160 },
+    { p: P(614, 262, -3.5), up: null, tw: 0, s: 'P', k: 400 },
+    // Draped OVER the pencil (rides with it): in from its left side, across
+    // the top, off on the tangent toward the cassette's +x end. Angles are
+    // local (−64° ≈ the top in the photo's view); hugging radius, slight helix.
+    ...[-165, -152, -139, -126, -113, -100].map((deg, i) => wrap(deg, -21 - i * 0.12)),
+    // Taut run to the cassette's +x end…
+    { p: [36, -0.8, -13], up: [0, 0.6, 0.8], s: 'L', k: 400 },
+    // …strapped around the end (front corner → end face → back corner)…
+    { p: [50.7, -2, -4.3], up: [0, 1, 0], s: 'L', k: 800 },
+    { p: [51.3, -2.6, 0], up: [0, 1, 0], s: 'L', k: 800 },
+    { p: [50.7, -3.2, 4.3], up: [0, 1, 0], s: 'L', k: 800 },
+    // …then BEHIND the cassette, across the back face (clear of the raised
+    // head area), and over the bottom edge into the head opening.
+    { p: [40, -11, 6.2], up: [-0.63, 0.78, 0], s: 'L', k: 600 },
+    { p: [26, -23, 6.4], up: [-0.63, 0.78, 0], s: 'L', k: 600 },
+    { p: [15, -32.6, 5.4], up: [-0.3, 0.4, 0.85], s: 'L', k: 800 },
+    { p: [10.5, -36, 2.6], up: [0, 0, 1], s: 'L', k: F },
     { p: [8.5, -35, 0.5], up: [0, 0, 1], s: 'L', k: F },
     { p: [8, -30.6, 0], up: [0, 0, 1], s: 'L', k: F },
   ]

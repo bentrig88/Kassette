@@ -6,8 +6,9 @@ import type { RibbonNode } from './ribbonPath'
 
 /**
  * The loose tape of the sign-in hero: ONE ribbon that leaves the head opening,
- * crosses the visible face, drops into a loop + coil, climbs back up, wraps
- * over the pencil and returns into the head opening.
+ * crosses in front of the visible face, drops into a loop + coil, climbs back
+ * up, drapes over the pencil, straps around the cassette's end and runs behind
+ * it back into the head opening (see ribbonPath.ts).
  *
  * Shape = a centripetal Catmull-Rom curve through `RIBBON_NODES`. Each node
  * has a rest position (tape-local 'L' or rest-pose 'P' space — pose space is
