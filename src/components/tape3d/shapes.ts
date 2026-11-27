@@ -102,9 +102,9 @@ export function extrude(shape: THREE.Shape, depth: number, bevel: number): THREE
 // ── Tape layout (mm) ────────────────────────────────────────────────────────
 export const TAPE_W = 100
 export const TAPE_H = 63
-// Real cassettes are 12 mm thick; 9.6 reads better on screen (12 looked like
-// two tapes stacked). Faces sit at z = ±HALF_T.
-export const HALF_T = 4.8
+// Real cassettes are 12 mm thick; on screen that (and 9.6) read too chunky,
+// so the shell is slimmed to 8 mm. Faces sit at z = ±HALF_T.
+export const HALF_T = 4
 export const CORNER_R = 1.8
 
 export const REEL_X = 21.3         // hub hole centres at ±REEL_X
