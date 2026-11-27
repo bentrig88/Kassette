@@ -1704,6 +1704,23 @@ input[type='range'] {
   position: relative;
 }
 
+/* The match band around a target (± the band width, on the thumb-travel scale). */
+.pf-band {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  left: calc(10px + (100% - 20px) * var(--pf-lo, 30) / 100);
+  width: calc((100% - 20px) * (var(--pf-hi, 70) - var(--pf-lo, 30)) / 100);
+  border-radius: 8px;
+  background: rgba(226, 0, 37, 0.38);
+  pointer-events: none;
+  transition: left 0.2s ease-out, width 0.2s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pf-band { transition: none; }
+}
+
 .pf-marker {
   position: absolute;
   top: -6px;

@@ -25,6 +25,10 @@ interface PlayerState {
   // forgotten at every track change.
   filters: FilterTargets
   setFilter: (which: keyof FilterTargets, value: number | null) => void
+  // Half-width of the match band the last queue ordering used (it widens on
+  // sparse tapes); drawn around each set target. Derived, not persisted.
+  matchBand: number
+  setMatchBand: (band: number) => void
 
   // True when queuedTracks was re-sorted while MusicKit was mid-playback (its
   // internal 20-track window then holds the OLD order). Checked at the next
@@ -75,6 +79,8 @@ export const usePlayerStore = create<PlayerState>()(persist((set) => ({
 
   filters: { tempo: null, energy: null, mood: null },
   setFilter: (which, value) => set((s) => ({ filters: { ...s.filters, [which]: value } })),
+  matchBand: 0,
+  setMatchBand: (band) => set({ matchBand: band }),
 
   queueDirty: false,
   setQueueDirty: (dirty) => set({ queueDirty: dirty }),

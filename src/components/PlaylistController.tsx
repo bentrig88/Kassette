@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { usePlayerStore } from '../store/playerStore'
-import { sortTracksByFilters, rebuildQueue, hasFilters } from '../services/appleMusic'
+import { orderByFilters, rebuildQueue, hasFilters } from '../services/appleMusic'
 import type { FilterTargets } from '../services/appleMusic'
 import { getTapeNormalizer, isFreeTempo } from '../services/featureNormalize'
 import { SubgenreSelect } from './SubgenreSelect'
@@ -15,6 +15,8 @@ interface SliderProps {
   value: number | null
   /** The playing track's value on this slider; null = unknown (not analyzed, free tempo). */
   marker: number | null
+  /** Half-width of the match band around the target (0 = none). */
+  band: number
   onChange: (v: number) => void
   onReset: () => void
 }
@@ -24,7 +26,7 @@ interface SliderProps {
  * move it; the playing track's own value is a tick on the rail. "Any" (no
  * target) shows a hollow thumb; × resets a set slider to Any.
  */
-function Slider({ label, leftLabel, rightLabel, value, marker, onChange, onReset }: SliderProps) {
+function Slider({ label, leftLabel, rightLabel, value, marker, band, onChange, onReset }: SliderProps) {
   const any = value === null
   return (
     <div className="pf-filter">
@@ -41,6 +43,15 @@ function Slider({ label, leftLabel, rightLabel, value, marker, onChange, onReset
       </div>
       <div className={`pf-slider-track${any ? ' pf-slider-track--any' : ''}`}>
         <div className="pf-slider-rail">
+          {!any && band > 0 && (
+            // The match band: tracks within ±band of this target (and of the
+            // other set targets) play first, shuffled.
+            <span
+              className="pf-band"
+              style={{ '--pf-lo': Math.max(0, value - band), '--pf-hi': Math.min(100, value + band) } as React.CSSProperties}
+              aria-hidden="true"
+            />
+          )}
           <input
             type="range"
             className="pf-slider"
@@ -80,6 +91,7 @@ export function PlaylistController() {
   const isInserted = usePlayerStore((s) => s.isInserted)
   const queuedTracks = usePlayerStore((s) => s.queuedTracks)
   const baseQueue = usePlayerStore((s) => s.baseQueue)
+  const band = usePlayerStore((s) => s.matchBand)
 
   // Selected subgenres; empty = "All" (no subgenre restriction).
   const [subgenres, setSubgenres] = useState<string[]>([])
@@ -122,6 +134,7 @@ export function PlaylistController() {
     // tracks never come back. Ranked within this tape, so every slider spans
     // the tape's own range.
     const norm = getTapeNormalizer(s.featuresMap, s.currentCassette?.tracks ?? pool)
+    let usedBand = 0
     const { queue, currentTrackIndex: idx, rebuiltNow } = rebuildQueue({
       queuedTracks: s.queuedTracks,
       currentTrackIndex: s.currentTrackIndex,
@@ -129,8 +142,13 @@ export function PlaylistController() {
       playbackState: s.playbackState,
       pool,
       subgenres: subs,
-      sort: (candidates) => sortTracksByFilters(candidates, s.featuresMap, targets, norm),
+      sort: (candidates) => {
+        const order = orderByFilters(candidates, s.featuresMap, targets, norm)
+        usedBand = order.band
+        return order.tracks
+      },
     })
+    s.setMatchBand(usedBand)
     s.setQueuedTracks(queue)
     // Rebuilt: re-point to the new first track (the next Play re-syncs
     // MusicKit via playQueueFrom). Kept: the history may have shrunk (unheard
@@ -226,11 +244,11 @@ export function PlaylistController() {
         />
       </div>
       <div className={`pf-sliders${disabled ? ' pf-sliders--disabled' : ''}`}>
-        <Slider label="Pace" leftLabel="Slow" rightLabel="Fast" value={filters.tempo} marker={marks.tempo}
+        <Slider label="Pace" leftLabel="Slow" rightLabel="Fast" value={filters.tempo} marker={marks.tempo} band={band}
           onChange={disabled ? noop : (v) => setTarget('tempo', v)} onReset={() => setTarget('tempo', null)} />
-        <Slider label="Energy" leftLabel="Low" rightLabel="High" value={filters.energy} marker={marks.energy}
+        <Slider label="Energy" leftLabel="Low" rightLabel="High" value={filters.energy} marker={marks.energy} band={band}
           onChange={disabled ? noop : (v) => setTarget('energy', v)} onReset={() => setTarget('energy', null)} />
-        <Slider label="Mood" leftLabel="Sad" rightLabel="Happy" value={filters.mood} marker={marks.mood}
+        <Slider label="Mood" leftLabel="Sad" rightLabel="Happy" value={filters.mood} marker={marks.mood} band={band}
           onChange={disabled ? noop : (v) => setTarget('mood', v)} onReset={() => setTarget('mood', null)} />
       </div>
     </div>
