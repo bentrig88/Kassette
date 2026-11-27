@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import type { ThreeEvent } from '@react-three/fiber'
 import * as THREE from 'three'
 import logoUrl from '../assets/auth/auth-logo.svg'
 import type { ScreenMeta, ScreenTrack } from './TrackScreen'
@@ -35,7 +36,16 @@ const TAPE_PX = 495                    // .loading-tape --cw
 const PX_PER_MM = TAPE_PX / TAPE_W
 const PAD_PX = 180
 const FOV = 18
-const MAX_TILT = THREE.MathUtils.degToRad(9)
+// Hover tilt: measured from the TAPE's centre (not the window's), so it
+// answers within a few hundred px of the tape.
+const MAX_TILT = THREE.MathUtils.degToRad(16)
+const TILT_RANGE_PX = 380
+// Drag-to-spin: one full turn per ~540 px of drag; a fling keeps spinning and
+// decays; after SETTLE_AFTER s of calm the tape eases back to face front.
+const SPIN_RAD_PER_PX = (Math.PI * 2) / 540
+const FLING_DECAY = 2.2
+const SETTLE_AFTER = 2
+const TAPE_T = HALF_T * 2
 const RED: TapeLook = { shellColor: '#ff1010' }
 
 // 2D: drop-shadow(0 40px 55px rgba(0,0,0,0.5))
@@ -204,23 +214,68 @@ function Scene({ progress, now, next, nowMeta, nextMeta, shadow, look = RED }: L
   }, [])
   useEffect(() => () => { shadowRes.tex.dispose(); shadowRes.mat.dispose(); shadowRes.geo.dispose() }, [shadowRes])
 
-  // Mouse tilt target, in −1…1 around the viewport centre (where the tape sits).
-  const mouse = useRef({ x: 0, y: 0 })
-  useEffect(() => {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    const onMove = (e: PointerEvent) => {
-      mouse.current.x = (e.clientX / window.innerWidth) * 2 - 1
-      mouse.current.y = -((e.clientY / window.innerHeight) * 2 - 1)
-    }
-    window.addEventListener('pointermove', onMove)
-    return () => window.removeEventListener('pointermove', onMove)
-  }, [])
-
+  const gl = useThree((st) => st.gl)
   const drift = useRef<THREE.Group>(null)
   const tilt = useRef<THREE.Group>(null)
+  const spin = useRef<THREE.Group>(null)
   const shadowMesh = useRef<THREE.Mesh>(null)
   const shadowOn = useRef(shadow)
   useEffect(() => { shadowOn.current = shadow }, [shadow])
+
+  // Hover-tilt target (−1…1) and drag state. vx / vy are angular velocities
+  // (rad/s) about the screen's X / Y axes, kept for the fling.
+  const pointer = useRef({ x: 0, y: 0 })
+  const drag = useRef({ active: false, x: 0, y: 0, t: 0, vx: 0, vy: 0, calmSince: 0 })
+
+  useEffect(() => {
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const onMove = (e: PointerEvent) => {
+      const r = gl.domElement.getBoundingClientRect()
+      if (!reduce) {
+        pointer.current.x = THREE.MathUtils.clamp((e.clientX - (r.left + r.width / 2)) / TILT_RANGE_PX, -1, 1)
+        pointer.current.y = THREE.MathUtils.clamp(-(e.clientY - (r.top + r.height / 2)) / TILT_RANGE_PX, -1, 1)
+      }
+      const d = drag.current
+      if (!d.active || !spin.current) return
+      const now = performance.now() / 1000
+      const dt = Math.max(now - d.t, 1 / 240)
+      const ax = (e.clientY - d.y) * SPIN_RAD_PER_PX // drag down → top comes toward you
+      const ay = (e.clientX - d.x) * SPIN_RAD_PER_PX // drag right → face turns right
+      rotateInParent(spin.current, ax, ay)
+      d.vx = THREE.MathUtils.lerp(d.vx, ax / dt, 0.5)
+      d.vy = THREE.MathUtils.lerp(d.vy, ay / dt, 0.5)
+      d.x = e.clientX; d.y = e.clientY; d.t = now
+    }
+    const onUp = () => {
+      const d = drag.current
+      if (!d.active) return
+      d.active = false
+      // Held still before letting go (or reduced motion) → no fling.
+      if (reduce || performance.now() / 1000 - d.t > 0.08) { d.vx = 0; d.vy = 0 }
+      setCursor(gl.domElement, '')
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+    return () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+      setCursor(gl.domElement, '')
+    }
+  }, [gl])
+
+  const onGrab = (e: ThreeEvent<PointerEvent>) => {
+    e.stopPropagation()
+    e.nativeEvent.preventDefault() // no text selection while dragging
+    const d = drag.current
+    d.active = true
+    d.x = e.nativeEvent.clientX
+    d.y = e.nativeEvent.clientY
+    d.t = performance.now() / 1000
+    d.vx = 0; d.vy = 0
+    setCursor(gl.domElement, 'grabbing')
+  }
 
   useFrame((state, dtRaw) => {
     const dt = Math.min(dtRaw, 0.1)
@@ -232,16 +287,43 @@ function Scene({ progress, now, next, nowMeta, nextMeta, shadow, look = RED }: L
       const f = u < 1 ? u : 2 - u
       return a + (b - a) * (1 - Math.cos(Math.PI * f)) / 2
     }
-    const g = drift.current, tg = tilt.current, s = shadowMesh.current
-    if (!g || !tg || !s) return
+    const g = drift.current, tg = tilt.current, sp = spin.current, s = shadowMesh.current
+    if (!g || !tg || !sp || !s) return
     g.position.x = yoyo(5, -10, 12) / PX_PER_MM
     g.position.y = -yoyo(6, -8, 10) / PX_PER_MM       // CSS y is down
     g.rotation.z = -THREE.MathUtils.degToRad(yoyo(7, -2, 2.5)) // CSS rotate is clockwise
 
-    tg.rotation.y = THREE.MathUtils.damp(tg.rotation.y, mouse.current.x * MAX_TILT, 3, dt)
-    tg.rotation.x = THREE.MathUtils.damp(tg.rotation.x, -mouse.current.y * MAX_TILT, 3, dt)
+    // Spin: fling, then settle back to the front once calm.
+    const d = drag.current
+    const now = performance.now() / 1000
+    if (d.active) {
+      d.calmSince = now
+    } else {
+      if (Math.hypot(d.vx, d.vy) > 0.05) {
+        rotateInParent(sp, d.vx * dt, d.vy * dt)
+        const k = Math.exp(-FLING_DECAY * dt)
+        d.vx *= k; d.vy *= k
+        if (Math.hypot(d.vx, d.vy) > 0.6) d.calmSince = now
+      } else {
+        d.vx = 0; d.vy = 0
+      }
+      if (now - d.calmSince > SETTLE_AFTER) sp.quaternion.slerp(FRONT, 1 - Math.exp(-2.5 * dt))
+    }
 
-    // Shadow stays on the wall: follows the drift, slides a little against the tilt.
+    // Hover tilt (paused while dragging so the two don't fight).
+    const tx = d.active ? 0 : pointer.current.x * MAX_TILT
+    const ty = d.active ? 0 : pointer.current.y * MAX_TILT
+    tg.rotation.y = THREE.MathUtils.damp(tg.rotation.y, tx, 5, dt)
+    tg.rotation.x = THREE.MathUtils.damp(tg.rotation.x, -ty, 5, dt)
+
+    // Shadow stays on the wall: follows the drift, slides a little against the
+    // tilt, and its footprint follows the tape's projected size as it turns.
+    _q.copy(tg.quaternion).multiply(sp.quaternion)
+    _m.makeRotationFromQuaternion(_q)
+    const e = _m.elements // column-major
+    const footW = Math.abs(e[0]) * TAPE_W + Math.abs(e[4]) * TAPE_H + Math.abs(e[8]) * TAPE_T
+    const footH = Math.abs(e[1]) * TAPE_W + Math.abs(e[5]) * TAPE_H + Math.abs(e[9]) * TAPE_T
+    s.scale.set((1.03 * footW) / TAPE_W, (1.03 * footH) / TAPE_H, 1)
     s.position.set(
       g.position.x - tg.rotation.y * 18,
       g.position.y - SHADOW_DROP + tg.rotation.x * 18,
@@ -260,12 +342,41 @@ function Scene({ progress, now, next, nowMeta, nextMeta, shadow, look = RED }: L
           the plastic a soft light-to-dark gradient instead of flat shading. */}
       <KeyLight />
       <directionalLight position={[90, -40, 120]} intensity={0.5} color="#eef3ff" />
-      <mesh ref={shadowMesh} geometry={shadowRes.geo} material={shadowRes.mat} scale={1.03} renderOrder={-1} />
+      <mesh ref={shadowMesh} geometry={shadowRes.geo} material={shadowRes.mat} renderOrder={-1} />
       <group ref={drift}>
         <group ref={tilt}>
-          <TapeModel look={look} progress={progress} lcdTexture={lcd.tex} logoUrl={logoUrl} />
+          <group ref={spin}>
+            <TapeModel look={look} progress={progress} lcdTexture={lcd.tex} logoUrl={logoUrl} />
+            {/* Invisible grab handle: one box to raycast instead of ~40k triangles. */}
+            <mesh
+              onPointerDown={onGrab}
+              onPointerOver={() => { if (!drag.current.active) setCursor(gl.domElement, 'grab') }}
+              onPointerOut={() => { if (!drag.current.active) setCursor(gl.domElement, '') }}
+            >
+              <boxGeometry args={[TAPE_W, TAPE_H, TAPE_T]} />
+              <meshBasicMaterial colorWrite={false} depthWrite={false} />
+            </mesh>
+          </group>
         </group>
       </group>
     </>
   )
+}
+
+const FRONT = new THREE.Quaternion()
+const _q = new THREE.Quaternion()
+const _m = new THREE.Matrix4()
+const _axisX = new THREE.Vector3(1, 0, 0)
+const _axisY = new THREE.Vector3(0, 1, 0)
+
+/** Rotate about the PARENT's (≈ screen's) X and Y axes, so a drag always spins the way the cursor moves. */
+function rotateInParent(obj: THREE.Object3D, ax: number, ay: number) {
+  obj.quaternion.premultiply(_q.setFromAxisAngle(_axisY, ay))
+  obj.quaternion.premultiply(_q.setFromAxisAngle(_axisX, ax))
+}
+
+/** Cursor on the canvas, and on <body> too so "grabbing" holds outside the canvas mid-drag. */
+function setCursor(el: HTMLElement, cursor: string) {
+  el.style.cursor = cursor
+  document.body.style.cursor = cursor === 'grabbing' ? cursor : ''
 }

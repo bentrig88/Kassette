@@ -2489,6 +2489,8 @@ input[type='range'] {
    the WebGL canvas overhangs it (inset set inline) for shadow + tilt. */
 .loading-tape-3d-canvas {
   position: absolute;
-  pointer-events: none;
+  touch-action: none; /* the tape can be dragged to spin it */
+  -webkit-user-select: none;
+  user-select: none;
   transition: opacity 0.4s ease-out;
 }

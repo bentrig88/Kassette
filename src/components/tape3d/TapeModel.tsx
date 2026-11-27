@@ -2,10 +2,12 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import {
-  BOTTOM_HOLES, HALF_T, REEL_X, REEL_Y, SCREWS, WINDOW,
+  HALF_T, REEL_X, REEL_Y, SCREWS, TAPE_H, WINDOW,
   circle, extrude, labelRidgeShape, reelPlateauShape, roundedRect, shellHalfShape, trapezoidShape,
 } from './shapes'
-import { makeGrainTexture, makeImageTexture, makePackTexture, makeScaleTexture } from './textures'
+import {
+  makeBackLabelTexture, makeGrainTexture, makeHeadOpeningsTexture, makeImageTexture, makePackTexture, makeScaleTexture,
+} from './textures'
 
 /**
  * Procedural compact cassette (mm units, front face at z = +6).
@@ -36,6 +38,7 @@ const LCD = { cx: 0, cy: 18.55, w: 84, h: 13.7 }
 const LOGO = { cx: -31, cy: -10.2, w: 26, h: 26 / 3.5 }
 const BAR = { cx: 0, cy: -19.95, w: 56, h: 1.72 }
 const SCALE = { cx: 0, cy: -1.4, w: 24, h: 4.6 }
+const HEAD_EDGE = { w: 64, h: 10 } // bottom-edge openings decal (x span, z span)
 
 // Tape packs: total tape area is conserved, so r_left² + r_right² is constant.
 const HUB_R = 8.6
@@ -81,6 +84,8 @@ export function TapeModel({ look, progress, lcdTexture, logoUrl }: Props) {
     const grain = makeGrainTexture()
     const packTex = makePackTexture()
     const scaleTex = makeScaleTexture(SCALE.w, SCALE.h)
+    const backLabelTex = makeBackLabelTexture()
+    const headTex = makeHeadOpeningsTexture(HEAD_EDGE.w, HEAD_EDGE.h)
 
     const shell = extrude(shellHalfShape(), HALF_T, 0.8)
     const ridge = extrude(labelRidgeShape(), 0.55, 0.2)
@@ -127,19 +132,26 @@ export function TapeModel({ look, progress, lcdTexture, logoUrl }: Props) {
     const wellMat = new THREE.MeshStandardMaterial({ color: '#000', transparent: true, opacity: 0.35, roughness: 1 })
     const glassMat = new THREE.MeshPhysicalMaterial({
       color: '#3a3030', transparent: true, opacity: 0.22, roughness: 0.04,
-      clearcoat: 1, clearcoatRoughness: 0.03, depthWrite: false,
+      clearcoat: 1, clearcoatRoughness: 0.03, depthWrite: false, side: THREE.DoubleSide,
     })
     const bezelMat = new THREE.MeshPhysicalMaterial({ color: '#1b1616', roughness: 0.5, clearcoat: 0.6 })
     const lcdMat = new THREE.MeshPhysicalMaterial({
       map: lcdTexture, emissiveMap: lcdTexture, emissive: '#ffffff', emissiveIntensity: 0.45,
       roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.06, transparent: true,
     })
+    const backLabelMat = new THREE.MeshPhysicalMaterial({
+      map: backLabelTex, emissiveMap: backLabelTex, emissive: '#ffffff', emissiveIntensity: 0.3,
+      roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08, transparent: true,
+    })
+    const headMat = new THREE.MeshStandardMaterial({
+      map: headTex, transparent: true, roughness: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
+    })
     const scaleMat = new THREE.MeshStandardMaterial({ map: scaleTex, transparent: true, roughness: 0.6, depthWrite: false })
     const trackMat = new THREE.MeshStandardMaterial({ color: '#5c0b0a', roughness: 0.55 })
     const fillMat = new THREE.MeshStandardMaterial({ color: '#FFFDBC', emissive: '#FFFDBC', emissiveIntensity: 0.22, roughness: 0.4 })
 
     return {
-      grain, packTex, scaleTex,
+      grain, packTex, scaleTex, backLabelTex, headTex, backLabelMat, headMat,
       shell, ridge, plateau, trapezoid, hub, tooth, packSide, lcdBezel, barTrack, barFill,
       screwHead, screwSlot, screwWell,
       shellMat, hubMat, packSideMat, packCapMat, screwMat, slotMat, wellMat, glassMat, bezelMat, lcdMat,
@@ -241,26 +253,57 @@ export function TapeModel({ look, progress, lcdTexture, logoUrl }: Props) {
     </group>
   )
 
-  return (
-    <group ref={root}>
-      {/* Shell halves (seam at z = 0 from the meeting bevels) */}
-      <mesh geometry={res.shell} material={res.shellMat} />
-      <mesh geometry={res.shell} material={res.shellMat} position={[0, 0, -HALF_T]} />
-
-      {/* Front-face mouldings */}
+  // One face's mouldings. Side B is the same layout turned 180° about Y (so it
+  // reads correctly from behind), with a printed label instead of the LCD/bar.
+  const face = (side: 'A' | 'B') => (
+    <group rotation={[0, side === 'B' ? Math.PI : 0, 0]}>
       <mesh geometry={res.ridge} material={res.shellMat} position={[0, 0, FACE - 0.2]} />
       <mesh geometry={res.plateau} material={res.shellMat} position={[0, 0, PLATEAU_TOP - 0.7]} />
       <mesh geometry={res.trapezoid} material={res.shellMat} position={[0, 0, TRAP_TOP - 0.8]} />
 
-      {/* Screws */}
       {SCREWS.map(([x, y], i) => (
-        <group key={i} position={[x, y, FACE]} rotation={[0, 0, 0.35 + i * 0.9]}>
+        <group key={i} position={[x, y, FACE]} rotation={[0, 0, 0.35 + i * 0.9 + (side === 'B' ? 0.6 : 0)]}>
           <mesh geometry={res.screwWell} material={res.wellMat} position={[0, 0, 0.02]} />
           <mesh geometry={res.screwHead} material={res.screwMat} />
           <mesh geometry={res.screwSlot} material={res.slotMat} position={[0, 0, 0.36]} />
           <mesh geometry={res.screwSlot} material={res.slotMat} position={[0, 0, 0.36]} rotation={[0, 0, Math.PI / 2]} />
         </group>
       ))}
+
+      {/* Footage scale under the window */}
+      <mesh material={res.scaleMat} position={[SCALE.cx, SCALE.cy, PLATEAU_TOP + 0.01]}>
+        <planeGeometry args={[SCALE.w, SCALE.h]} />
+      </mesh>
+
+      {/* Label panel: live LCD on side A, printed "SIDE B" label on the back */}
+      <mesh geometry={res.lcdBezel} material={res.bezelMat} position={[0, 0, FACE - 0.1]} />
+      <mesh material={side === 'A' ? res.lcdMat : res.backLabelMat} position={[LCD.cx, LCD.cy, FACE + 0.41]}>
+        <planeGeometry args={[LCD.w - 0.5, LCD.h - 0.5]} />
+      </mesh>
+
+      {/* Wordmark (pad-printed) */}
+      <mesh material={logo.mat} position={[LOGO.cx, LOGO.cy, FACE + 0.02]}>
+        <planeGeometry args={[LOGO.w, LOGO.h]} />
+      </mesh>
+
+      {/* Loading bar on the head-area trapezoid (side A only) */}
+      {side === 'A' && (
+        <>
+          <mesh geometry={res.barTrack} material={res.trackMat} position={[0, 0, TRAP_TOP - 0.05]} />
+          <mesh ref={fill} geometry={res.barFill} material={res.fillMat} position={[BAR.cx - BAR.w / 2, BAR.cy, TRAP_TOP + 0.05]} />
+        </>
+      )}
+    </group>
+  )
+
+  return (
+    <group ref={root}>
+      {/* Shell halves (seam at z = 0 from the meeting bevels) */}
+      <mesh geometry={res.shell} material={res.shellMat} />
+      <mesh geometry={res.shell} material={res.shellMat} position={[0, 0, -HALF_T]} />
+
+      {face('A')}
+      {face('B')}
 
       {/* Reels: hub + wound tape pack, seen through the hub holes and window */}
       {reel(0)}
@@ -270,37 +313,14 @@ export function TapeModel({ look, progress, lcdTexture, logoUrl }: Props) {
       <mesh material={res.glassMat} position={[WINDOW.cx, WINDOW.cy, FACE - 0.4]} renderOrder={2}>
         <planeGeometry args={[WINDOW.w, WINDOW.h]} />
       </mesh>
-      <mesh material={res.glassMat} position={[WINDOW.cx, WINDOW.cy, -FACE + 0.4]} renderOrder={1}>
+      <mesh material={res.glassMat} position={[WINDOW.cx, WINDOW.cy, -FACE + 0.4]} rotation={[0, Math.PI, 0]} renderOrder={1}>
         <planeGeometry args={[WINDOW.w, WINDOW.h]} />
       </mesh>
 
-      {/* Footage scale under the window */}
-      <mesh material={res.scaleMat} position={[SCALE.cx, SCALE.cy, PLATEAU_TOP + 0.01]}>
-        <planeGeometry args={[SCALE.w, SCALE.h]} />
+      {/* Bottom edge: head + pinch-roller openings with the tape across them */}
+      <mesh material={res.headMat} position={[0, -TAPE_H / 2 - 0.03, 0]} rotation={[Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[HEAD_EDGE.w, HEAD_EDGE.h]} />
       </mesh>
-
-      {/* LCD label */}
-      <mesh geometry={res.lcdBezel} material={res.bezelMat} position={[0, 0, FACE - 0.1]} />
-      <mesh material={res.lcdMat} position={[LCD.cx, LCD.cy, FACE + 0.41]}>
-        <planeGeometry args={[LCD.w - 0.5, LCD.h - 0.5]} />
-      </mesh>
-
-      {/* Wordmark (pad-printed) */}
-      <mesh material={logo.mat} position={[LOGO.cx, LOGO.cy, FACE + 0.02]}>
-        <planeGeometry args={[LOGO.w, LOGO.h]} />
-      </mesh>
-
-      {/* Loading bar on the head-area trapezoid */}
-      <mesh geometry={res.barTrack} material={res.trackMat} position={[0, 0, TRAP_TOP - 0.05]} />
-      <mesh ref={fill} geometry={res.barFill} material={res.fillMat} position={[BAR.cx - BAR.w / 2, BAR.cy, TRAP_TOP + 0.05]} />
-
-      {/* Darken the capstan / guide holes' far side a touch (reads as depth) */}
-      {[-1, 1].map((sx) => (
-        <mesh key={sx} position={[sx * BOTTOM_HOLES.round.x, BOTTOM_HOLES.round.y, -HALF_T + 0.3]}>
-          <circleGeometry args={[BOTTOM_HOLES.round.r, 24]} />
-          <meshBasicMaterial color="#000" transparent opacity={0.25} depthWrite={false} />
-        </mesh>
-      ))}
     </group>
   )
 }

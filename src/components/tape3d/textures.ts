@@ -276,3 +276,83 @@ export function drawLcd(ctx: CanvasRenderingContext2D, d: LcdData) {
   }
   if (d.nextMeta) meta(nextX, d.nextMeta, true)
 }
+
+// ── Side B + bottom edge (seen when the tape is spun around) ───────────────
+
+/** Side-B label: same panel as the LCD, with a "SIDE B" badge and ruled writing lines. */
+export function makeBackLabelTexture(): THREE.CanvasTexture {
+  const { c, ctx } = makeLcdCanvas()
+  const tex = new THREE.CanvasTexture(c)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.anisotropy = 8
+  const draw = () => {
+    ctx.setTransform(LCD_SCALE, 0, 0, LCD_SCALE, 0, 0)
+    ctx.clearRect(0, 0, LCD_W, LCD_H)
+    ctx.fillStyle = '#231e1e'
+    ctx.beginPath()
+    ctx.roundRect(0, 0, LCD_W, LCD_H, 4)
+    ctx.fill()
+
+    // Badge
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)'
+    ctx.lineWidth = 0.75
+    ctx.strokeRect(9.5, 8.5, 48, 50)
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'top'
+    ctx.fillStyle = 'rgba(255,255,255,0.6)'
+    ctx.font = `400 7px ${FONT}`
+    setSpacing(ctx, 1.5)
+    ctx.fillText('SIDE', 34.5, 13)
+    setSpacing(ctx, 0)
+    ctx.fillStyle = '#fff'
+    ctx.font = `700 32px ${FONT}`
+    ctx.fillText('B', 33.5, 21)
+
+    // Ruled lines to "write" the tracklist on
+    ctx.fillStyle = 'rgba(255,255,255,0.16)'
+    for (let i = 0; i < 3; i++) ctx.fillRect(72, 19 + i * 12, 326, 0.6)
+
+    ctx.textAlign = 'left'
+    ctx.fillStyle = 'rgba(255,255,255,0.45)'
+    ctx.font = `400 7px ${FONT}`
+    setSpacing(ctx, 1)
+    ctx.fillText('KASSETTE  ·  C-60  ·  TYPE I  NORMAL BIAS', 72, 52)
+    setSpacing(ctx, 0)
+    tex.needsUpdate = true
+  }
+  draw()
+  document.fonts?.load(`700 32px ${FONT}`).then(draw, () => {})
+  return tex
+}
+
+/**
+ * Bottom edge: the head / pinch-roller openings with the tape running across
+ * them. Texture v runs toward the front face; transparent outside openings.
+ */
+export function makeHeadOpeningsTexture(wMm: number, hMm: number): THREE.CanvasTexture {
+  const px = 20
+  const { c, ctx } = canvas(Math.round(wMm * px), Math.round(hMm * px))
+  const W = c.width, H = c.height
+  const openH = 6 * px, tapeH = 3.81 * px
+  const openings: [number, number][] = [[0, 13], [-18.5, 6.5], [18.5, 6.5], [-27, 3], [27, 3]]
+  for (const [cx, w] of openings) {
+    const x = W / 2 + (cx - w / 2) * px, y = (H - openH) / 2
+    const g = ctx.createLinearGradient(0, y, 0, y + openH)
+    g.addColorStop(0, '#050302')
+    g.addColorStop(0.5, '#1a110b')
+    g.addColorStop(1, '#050302')
+    ctx.fillStyle = g
+    ctx.beginPath()
+    ctx.roundRect(x, y, w * px, openH, 0.4 * px)
+    ctx.fill()
+    // Tape crossing the opening, with a thin sheen along its edge.
+    ctx.fillStyle = '#3a2415'
+    ctx.fillRect(x, (H - tapeH) / 2, w * px, tapeH)
+    ctx.fillStyle = 'rgba(190, 140, 95, 0.35)'
+    ctx.fillRect(x, (H - tapeH) / 2, w * px, 0.25 * px)
+  }
+  const t = new THREE.CanvasTexture(c)
+  t.colorSpace = THREE.SRGBColorSpace
+  t.anisotropy = 8
+  return t
+}
