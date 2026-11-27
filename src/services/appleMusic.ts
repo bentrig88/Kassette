@@ -267,25 +267,25 @@ export function shuffleTracks(tracks: Track[]): Track[] {
 }
 
 /**
- * Sets MusicKit queue to the cassette's tracks and optionally starts playback.
+ * Shuffles the WHOLE cassette into the insert-time queue (no 100-track cap any
+ * more: filters reach every track of the tape) and pre-loads MusicKit with the
+ * first window of it. MusicKit only ever holds one 20-track window — Play
+ * re-issues it from our queue via playQueueFrom.
  */
 export async function loadCassetteQueue(cassette: Cassette, startIndex = 0): Promise<Track[]> {
   const music = MusicKit.getInstance()
 
-  const slice = shuffleTracks(cassette.tracks).slice(0, 100)
+  const shuffled = shuffleTracks(cassette.tracks)
 
   // Use original MediaItems from cache — they carry cloudId set by MusicKit's API
-  const items = slice
+  const items = shuffled
+    .slice(startIndex, startIndex + WINDOW)
     .map((t) => rawItemCache.get(t.id))
     .filter((item): item is MusicKit.MediaItem => item !== undefined)
 
   await music.setQueue({ items })
 
-  if (startIndex > 0) {
-    await music.changeToMediaAtIndex(startIndex)
-  }
-
-  return slice
+  return shuffled
 }
 
 export function getMusicKitInstance(): MusicKit.MusicKitInstance {
