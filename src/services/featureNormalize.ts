@@ -8,7 +8,7 @@
  *
  *   pace   = P(bpm)
  *   energy = R(0.45·P(loudness) + 0.30·P(onsetRate) − 0.25·P(dynamicComplexity))
- *   mood   = R(0.45·P(centroidHz) + 0.30·P(modeScore) + 0.25·P(danceability))
+ *   mood   = R(0.55·P(modeScore) + 0.25·P(danceability) + 0.20·P(centroidHz))
  *
  * (R = percentile among all tracks' blends.) Blending percentiles (not raw
  * values) keeps units comparable, and because the blend happens here — not in
@@ -19,7 +19,7 @@ import type { TrackFeatures } from './featureCache'
 export interface NormalizedFeatures {
   pace: number   // 0–100 percentile of BPM across the library
   energy: number // 0–100 drive/intensity blend (loudness + activity + dense, compressed dynamics)
-  mood: number   // 0–100 sad→happy blend (brightness + mode + groove)
+  mood: number   // 0–100 sad→happy blend (major/minor mode + groove + brightness)
 }
 
 export interface FeatureNormalizer {
@@ -36,7 +36,13 @@ export interface FeatureNormalizer {
 // bottom; on 52 labelled clips Energy AUC went 0.75 → 0.86 with the sign flipped
 // (0.84 with DC dropped). See docs/audits/2026-11-27-mixtape-filters-audit.md A1.
 export const ENERGY_WEIGHTS = { loudness: 0.45, onsetRate: 0.3, dynamicComplexity: -0.25 } as const
-export const MOOD_WEIGHTS = { centroidHz: 0.45, modeScore: 0.3, danceability: 0.25 } as const
+// Mood leans on major/minor mode, the one stored signal that separates happy
+// from sad once energy is taken out: comparing 12 happy-but-calm with 8
+// sad-but-intense clips, mode scored AUC 0.80, while brightness (formerly 45%)
+// scored 0.47 and danceability 0.49 — they mostly track energy. Old weights:
+// 0.60 on that split and 0.47 correlation with Energy (a second Energy
+// slider); these: 0.77 and 0.19. See the audit, A2.
+export const MOOD_WEIGHTS = { modeScore: 0.55, danceability: 0.25, centroidHz: 0.2 } as const
 
 const COMPONENTS = ['bpm', 'loudness', 'onsetRate', 'dynamicComplexity', 'centroidHz', 'modeScore', 'danceability'] as const
 type Component = (typeof COMPONENTS)[number]
