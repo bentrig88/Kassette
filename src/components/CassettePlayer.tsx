@@ -354,22 +354,31 @@ export function CassettePlayer() {
     } catch {/* MusicKit not configured yet */}
   }
 
-  // Snap sliders to current track's features (library-relative) on track change.
-  // Suppressed while stopped: a stopped-state "now" change comes from the user
-  // re-filtering (sliders/subgenres rebuild the queue in PlaylistController) —
-  // snapping would overwrite the very slider values they just set.
+  // Snap sliders to current track's features (library-relative) once per
+  // track, when it first plays. Suppressed while stopped: a stopped-state
+  // "now" change comes from the user re-filtering (sliders/subgenres rebuild
+  // the queue in PlaylistController) — snapping would overwrite the very slider
+  // values they just set. Keyed on playbackState too, so the snap that was
+  // suppressed while stopped happens once playback starts — the first track
+  // after insert (selected while stopped) used to never snap.
   // snapFilters clears the touched flags: a snapped position is information
   // about the playing track, not a user-set target.
+  const snappedForRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!isInserted) snappedForRef.current = null
+  }, [isInserted])
   useEffect(() => {
     if (!currentTrack) return
     const store = usePlayerStore.getState()
     if (store.playbackState === 'stopped') return
+    if (snappedForRef.current === currentTrack.id) return // once per track (pause/resume don't re-snap)
+    snappedForRef.current = currentTrack.id
     const f = store.featuresMap.get(currentTrack.id)
     if (!f || f.unanalyzable) return
     const n = getNormalizer(store.featuresMap).normalize(f)
     store.snapFilters(n.pace, n.energy, n.mood)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentTrack?.id])
+  }, [currentTrack?.id, playbackState])
 
   const progress = duration > 0 ? currentTime / duration : 0
 

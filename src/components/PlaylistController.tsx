@@ -171,7 +171,10 @@ export function PlaylistController() {
   // Also require ≥5 REAL analyses library-wide so the percentile normalizer
   // can actually rank (with ≤1 it returns a flat 50 and the sliders do nothing).
   const analyzedCount = usePlayerStore((s) => s.analyzedCount)
-  const enoughData = analyzedUpcoming >= Math.min(5, analyzableUpcoming) && analyzedCount >= 5
+  // Unlock threshold — also the "N/M ready" denominator, so the counter shows
+  // what the unlock actually waits for.
+  const unlockAt = Math.min(5, analyzableUpcoming)
+  const enoughData = analyzedUpcoming >= unlockAt && analyzedCount >= 5
   // Whole tape has no preview clips — filtering can never work; say so.
   const noPreviews = upcoming.length > 0 && analyzableUpcoming === 0
   const disabled = !isInserted || !enoughData || noPreviews
@@ -187,7 +190,7 @@ export function PlaylistController() {
               : !enoughData
                 ? (analyzedCount < 5
                     ? 'Analyzing your library…'
-                    : `Analyzing your tape… ${analyzedUpcoming}/${Math.min(analyzableUpcoming, 20)} tracks ready`)
+                    : `Analyzing your tape… ${analyzedUpcoming}/${unlockAt} tracks ready`)
                 : analyzedUpcoming > 0 ? `${analyzedUpcoming} upcoming tracks analyzed` : '')}
           </span>
         </div>

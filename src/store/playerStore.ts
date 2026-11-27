@@ -102,6 +102,10 @@ export const usePlayerStore = create<PlayerState>()(persist((set) => ({
     set({
       currentCassette: cassette, isInserted: true, currentTrackIndex: 0, playbackState: 'stopped',
       queuedTracks: [], baseQueue: [], queueDirty: false, playedIds: new Set<string>(),
+      // A new tape starts with no filter: untouched sliders at neutral, so what
+      // they show is what they do (leftover snapped values from the last tape
+      // or session looked like filters but filtered nothing).
+      tempoFilter: 50, energyFilter: 50, moodFilter: 50,
       touchedFilters: { tempo: false, energy: false, mood: false },
     }),
 
@@ -145,14 +149,15 @@ export const usePlayerStore = create<PlayerState>()(persist((set) => ({
       return { featuresMap: next, analyzedCount: count }
     }),
 }), {
-  // Session persistence: only knobs the user set survive a reload — volume +
-  // slider positions. Everything transient (queue, playback, featuresMap —
-  // which is a Map and lives in IndexedDB anyway) stays out.
+  // Session persistence: volume only. Slider positions used to be persisted
+  // too, but the touched flags (which decide whether a slider filters) never
+  // were, and the stored values were usually the last auto-snapped track's —
+  // so a reload restored positions that looked like filters and did nothing.
+  // Everything transient (queue, playback, featuresMap — a Map that lives in
+  // IndexedDB anyway) stays out.
   name: 'kassette-player',
-  partialize: (s) => ({
-    volume: s.volume,
-    tempoFilter: s.tempoFilter,
-    energyFilter: s.energyFilter,
-    moodFilter: s.moodFilter,
-  }),
+  version: 1,
+  // v0 → v1: drop the persisted slider values.
+  migrate: (persisted) => ({ volume: (persisted as { volume?: number } | null)?.volume ?? 0.8 }),
+  partialize: (s) => ({ volume: s.volume }),
 }))
