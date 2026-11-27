@@ -292,36 +292,17 @@ export function getMusicKitInstance(): MusicKit.MusicKitInstance {
   return MusicKit.getInstance()
 }
 
-export interface TouchedFilters {
-  tempo: boolean
-  energy: boolean
-  mood: boolean
+/** Slider targets, 0–100 within the inserted tape; null = Any (that slider doesn't filter). */
+export interface FilterTargets {
+  tempo: number | null
+  energy: number | null
+  mood: number | null
 }
 
-/**
- * Sorts tracks so the ones closest to the slider TARGETS come first.
- *
- * Each slider (0–100) is a target percentile within the analyzed library, but
- * it only participates once the user has actually moved it (`touched`) — an
- * untouched slider expresses no preference. A track's score is the summed
- * distance |target − track percentile| over the touched dimensions; lower =
- * earlier in the queue. This makes every slider position meaningful (Pace 70
- * prefers mid-fast tracks over the very fastest), unlike the old directional-
- * weight scheme where 55 and 100 produced the same order.
- *
- * A track whose BPM can't be trusted gets a Pace penalty (pacePenalty): a
- * free-tempo track (no steady beat in its preview) or a (legacy, multifeature)
- * BPM confidence in Essentia's "low" band. Rubato/ambient detections then
- * never rank as a good match for ANY Pace target. This replaced a shrink toward 50, which made
- * shaky tracks look ideal for mid targets and kept confident multifeature
- * tracks from ever reaching the extremes (degara records, with no confidence,
- * then filled 98% of the top 20 at Pace 100). Records without a confidence
- * (degara) and normal-confidence ones are scored as-is. Display (LCD BPM,
- * slider snap) is unaffected.
- *
- * With no touched sliders the pool order is preserved verbatim; otherwise
- * unanalyzed tracks go to the end in their original (shuffled) order.
- */
+export function hasFilters(t: FilterTargets): boolean {
+  return t.tempo !== null || t.energy !== null || t.mood !== null
+}
+
 // RhythmExtractor2013 confidence below 1.5 (of 5.32) is "low" per Essentia's
 // docs; rescaled to 0–1 that's 0.28. Below it, the Pace penalty ramps up to
 // LOW_CONFIDENCE_PENALTY percentile points at confidence 0.
@@ -343,16 +324,31 @@ export function pacePenalty(f: import('../services/featureCache').TrackFeatures)
   return isFreeTempo(f) ? LOW_CONFIDENCE_PENALTY : lowConfidencePenalty(f.bpmConfidence)
 }
 
+/**
+ * Sorts tracks so the ones closest to the slider TARGETS come first.
+ *
+ * Each slider (0–100) is a target percentile within the inserted tape; a null
+ * target (Any) expresses no preference. A track's score is the summed distance
+ * |target − track percentile| over the set dimensions; lower = earlier in the
+ * queue. Every slider position is meaningful (Pace 70 prefers mid-fast tracks
+ * over the very fastest).
+ *
+ * A track whose BPM can't be trusted gets a Pace penalty (pacePenalty): a
+ * free-tempo track (no steady beat in its preview) or a (legacy, multifeature)
+ * BPM confidence in Essentia's "low" band, so rubato/ambient detections never
+ * rank as a good match for ANY Pace target.
+ *
+ * With no targets set the pool order is preserved verbatim; otherwise
+ * unanalyzed tracks go to the end in their original (shuffled) order.
+ */
 export function sortTracksByFilters(
   tracks: Track[],
   featuresMap: Map<string, import('../services/featureCache').TrackFeatures>,
-  tempo: number,
-  energy: number,
-  mood: number,
+  targets: FilterTargets,
   normalizer?: import('../services/featureNormalize').FeatureNormalizer,
-  touched: TouchedFilters = { tempo: true, energy: true, mood: true }
 ): Track[] {
-  if (!touched.tempo && !touched.energy && !touched.mood) return [...tracks]
+  if (!hasFilters(targets)) return [...tracks]
+  const { tempo, energy, mood } = targets
 
   const analyzed: Track[] = []
   const unanalyzed: Track[] = []
@@ -370,9 +366,9 @@ export function sortTracksByFilters(
     const f = featuresMap.get(t.id)!
     const n = norm.normalize(f)
     let d = 0
-    if (touched.tempo) d += Math.abs(tempo - n.pace) + pacePenalty(f)
-    if (touched.energy) d += Math.abs(energy - n.energy)
-    if (touched.mood) d += Math.abs(mood - n.mood)
+    if (tempo !== null) d += Math.abs(tempo - n.pace) + pacePenalty(f)
+    if (energy !== null) d += Math.abs(energy - n.energy)
+    if (mood !== null) d += Math.abs(mood - n.mood)
     score.set(t.id, d)
   }
 

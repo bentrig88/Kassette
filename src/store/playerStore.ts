@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { Cassette, PlaybackState, AudioQuality, Track } from '../types/music'
 import type { TrackFeatures } from '../services/featureCache'
+import type { FilterTargets } from '../services/appleMusic'
 
 interface PlayerState {
   currentCassette: Cassette | null
@@ -15,17 +16,15 @@ interface PlayerState {
   currentTime: number
   duration: number
 
-  tempoFilter: number   // 0–100 target percentile (slow → fast BPM)
-  energyFilter: number  // 0–100 target percentile (low → high energy)
-  moodFilter: number    // 0–100 target percentile (sad → happy)
-
-  // A slider only filters once the USER has moved it ("touched"). The auto-snap
-  // moves slider positions to the playing track's percentiles but clears these
-  // flags — a snapped position is information, not intent. Reset on insert.
-  touchedFilters: { tempo: boolean; energy: boolean; mood: boolean }
-  markFilterTouched: (which: 'tempo' | 'energy' | 'mood') => void
-  /** Set all three slider values WITHOUT marking them touched (auto-snap). */
-  snapFilters: (tempo: number, energy: number, mood: number) => void
+  // Slider targets: 0–100 within the inserted tape, null = Any (no filter).
+  // They are the user's intent ONLY: they persist across tracks, tapes and
+  // reloads and change only when the user moves or resets a slider. The
+  // playing track's own values are drawn as markers on the sliders
+  // (PlaylistController) and never written here — the old auto-snap wrote them
+  // into the sliders and had to clear "touched" flags, so a filter was
+  // forgotten at every track change.
+  filters: FilterTargets
+  setFilter: (which: keyof FilterTargets, value: number | null) => void
 
   // True when queuedTracks was re-sorted while MusicKit was mid-playback (its
   // internal 20-track window then holds the OLD order). Checked at the next
@@ -58,9 +57,6 @@ interface PlayerState {
   setCurrentTrackIndex: (index: number) => void
   setCurrentTime: (time: number) => void
   setDuration: (duration: number) => void
-  setTempoFilter: (value: number) => void
-  setEnergyFilter: (value: number) => void
-  setMoodFilter: (value: number) => void
   addFeatures: (features: TrackFeatures) => void
   bulkAddFeatures: (features: TrackFeatures[]) => void
 }
@@ -77,14 +73,8 @@ export const usePlayerStore = create<PlayerState>()(persist((set) => ({
   currentTime: 0,
   duration: 0,
 
-  tempoFilter: 50,
-  energyFilter: 50,
-  moodFilter: 50,
-
-  touchedFilters: { tempo: false, energy: false, mood: false },
-  markFilterTouched: (which) => set((s) => ({ touchedFilters: { ...s.touchedFilters, [which]: true } })),
-  snapFilters: (tempo, energy, mood) =>
-    set({ tempoFilter: tempo, energyFilter: energy, moodFilter: mood, touchedFilters: { tempo: false, energy: false, mood: false } }),
+  filters: { tempo: null, energy: null, mood: null },
+  setFilter: (which, value) => set((s) => ({ filters: { ...s.filters, [which]: value } })),
 
   queueDirty: false,
   setQueueDirty: (dirty) => set({ queueDirty: dirty }),
@@ -102,11 +92,7 @@ export const usePlayerStore = create<PlayerState>()(persist((set) => ({
     set({
       currentCassette: cassette, isInserted: true, currentTrackIndex: 0, playbackState: 'stopped',
       queuedTracks: [], baseQueue: [], queueDirty: false, playedIds: new Set<string>(),
-      // A new tape starts with no filter: untouched sliders at neutral, so what
-      // they show is what they do (leftover snapped values from the last tape
-      // or session looked like filters but filtered nothing).
-      tempoFilter: 50, energyFilter: 50, moodFilter: 50,
-      touchedFilters: { tempo: false, energy: false, mood: false },
+      // filters are kept: a target applies to the next tape too.
     }),
 
   setQueuedTracks: (tracks) => set({ queuedTracks: tracks }),
@@ -121,10 +107,6 @@ export const usePlayerStore = create<PlayerState>()(persist((set) => ({
   setCurrentTrackIndex: (index) => set({ currentTrackIndex: index }),
   setCurrentTime: (time) => set({ currentTime: time }),
   setDuration: (duration) => set({ duration }),
-
-  setTempoFilter: (value) => set({ tempoFilter: value }),
-  setEnergyFilter: (value) => set({ energyFilter: value }),
-  setMoodFilter: (value) => set({ moodFilter: value }),
 
   // analyzedCount counts REAL analyses only — unanalyzable tombstones live in
   // featuresMap (so lookups know about them) but don't count as data.
@@ -149,15 +131,16 @@ export const usePlayerStore = create<PlayerState>()(persist((set) => ({
       return { featuresMap: next, analyzedCount: count }
     }),
 }), {
-  // Session persistence: volume only. Slider positions used to be persisted
-  // too, but the touched flags (which decide whether a slider filters) never
-  // were, and the stored values were usually the last auto-snapped track's —
-  // so a reload restored positions that looked like filters and did nothing.
-  // Everything transient (queue, playback, featuresMap — a Map that lives in
-  // IndexedDB anyway) stays out.
+  // Session persistence: volume + the slider targets (what the user set;
+  // null = Any). Everything transient (queue, playback, featuresMap — a Map
+  // that lives in IndexedDB anyway) stays out.
   name: 'kassette-player',
-  version: 1,
-  // v0 → v1: drop the persisted slider values.
-  migrate: (persisted) => ({ volume: (persisted as { volume?: number } | null)?.volume ?? 0.8 }),
-  partialize: (s) => ({ volume: s.volume }),
+  version: 2,
+  // v0/v1 → v2: keep volume; start with no targets (v0's stored slider values
+  // were mostly auto-snapped positions, not user intent).
+  migrate: (persisted) => ({
+    volume: (persisted as { volume?: number } | null)?.volume ?? 0.8,
+    filters: { tempo: null, energy: null, mood: null },
+  }),
+  partialize: (s) => ({ volume: s.volume, filters: s.filters }),
 }))
