@@ -34,18 +34,28 @@ export const MOOD_WEIGHTS = { centroidHz: 0.45, modeScore: 0.3, danceability: 0.
 const COMPONENTS = ['bpm', 'loudness', 'onsetRate', 'dynamicComplexity', 'centroidHz', 'modeScore', 'danceability'] as const
 type Component = (typeof COMPONENTS)[number]
 
-/** Percentile rank of `v` in an ascending-sorted array: (count ≤ v) / n × 100. */
+/** Number of entries in ascending-sorted `sorted` that are < v (strict) or ≤ v. */
+function countBelow(sorted: Float64Array, v: number, orEqual: boolean): number {
+  let lo = 0
+  let hi = sorted.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (orEqual ? sorted[mid] <= v : sorted[mid] < v) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
+/**
+ * Mid-rank percentile of `v` in an ascending-sorted array:
+ * ((count < v) + (count ≤ v)) / 2 / n × 100. Tied values (integer BPMs,
+ * mostly) land in the middle of their tie block; ranking them at its top
+ * biased common tempos upward by half the block.
+ */
 function percentile(sorted: Float64Array, v: number): number {
   const n = sorted.length
   if (n <= 1) return 50 // not enough data to rank — treat as neutral
-  let lo = 0
-  let hi = n
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1
-    if (sorted[mid] <= v) lo = mid + 1
-    else hi = mid
-  }
-  return Math.round((lo / n) * 100)
+  return Math.round(((countBelow(sorted, v, false) + countBelow(sorted, v, true)) / 2 / n) * 100)
 }
 
 /**
