@@ -70,6 +70,11 @@ src/
     VhsDebug.tsx            Dev 📼 panel: all VHS + displacement-band sliders (bottom-left)
     BackgroundDebug.tsx     Dev ⚙ panel: blur + dark-overlay sliders (CSS vars, localStorage)
     SubgenreSelect.tsx      Checkbox multi-select dropdown for the Mixtape Filters subgenre picker
+    LoadingTape3D.tsx       EXPERIMENT: lazy three.js/R3F loading tape (dev 2D/3D toggle)
+    Tape3dToggle.tsx        Dev 2D/3D button, bottom-right LEFT of ⚙ (localStorage kassette-dbg-tape3d)
+    tape3d/                 Procedural cassette: shapes.ts (mm layout + extrusions), textures.ts (LCD/shadow/grain canvases), TapeModel.tsx
+  dev/
+    TapePreview.tsx         DEV ONLY `/?tape-preview` — loading screen held open with sample tracks, no sign-in
   assets/
     tapes/
       cassette0-body-flat.webp      Loading-screen cassette body (neutral/no-genre style)
@@ -632,6 +637,16 @@ In the session where the user just authorized, MusicKit's `api` pipeline doesn't
 `handleConnect` also temporarily wraps `window.open` to CENTER MusicKit's auth popup in the viewport (MusicKit calls `window.open` internally; we inject calculated `left`/`top` into the features string before restoring the original `window.open` in a `finally` block).
 
 ---
+
+## 3D Loading Tape (experiment, branch `tape-3d`)
+Spec: `docs/superpowers/specs/2026-11-27-loading-tape-3d-design.md`. A procedural three.js + `@react-three/fiber` cassette that can replace the 2D loading-screen tape. **2D stays the default**; the dev button `Tape3dToggle` (bottom-right, left of ⚙ — ⚙'s panel opens upward, and ⚙ is already visible during the loading screen because the carousel mounts under the overlay) flips it, persisted as `kassette-dbg-tape3d`.
+- **Zero main-bundle cost when off:** `LoadingTape3D` is `React.lazy`; three.js lives only in that chunk (~257 KB gz). `main.tsx` warms the chunk at startup when the toggle is on. The toggle + hook add ~1 KB gz to the main chunk.
+- **Preview without auth:** `http://localhost:5173/?tape-preview` (dev only — `import.meta.env.DEV` gate in `main.tsx` drops it from prod builds) renders the real `LoadingScreen`, held open, with sample tracks + fake features and a looping progress.
+- **Model** (`tape3d/`): mm units, 100×63×12. Two SOLID extruded shell halves with through-holes — hubs/packs inside are only ever seen through holes, so the shell needn't be hollow. Front mouldings (label rim, reel plateau, head trapezoid), Phillips screws, hubs with teeth, tape packs whose radii trade area as `progress` grows, smoky window glass, LCD (TrackScreen's layout redrawn into a `CanvasTexture` in Kode Mono), wordmark (auth-logo.svg rasterized), cream loading bar. `TapeLook` (`shellColor`, optional `shellMap`, `roughness`) is the hook for per-genre tapes.
+- **Curves are pre-sampled by radius** (`arcTo`/`circle` in shapes.ts, `curveSegments: 1`): three's `absarc` gives every arc 2×curveSegments points regardless of size — one tape was 218k triangles, now ~40k (≈2.5 ms/frame at 1710×1380 incl. shadow pass).
+- **Lighting:** procedural env map (emissive panels → PMREM, camera-side gradient wall for a sliding sheen), shadow-casting spot key (falloff = face gradient), weak fill, `NeutralToneMapping` (keeps the brand red from going orange). Inside parts get low `envMapIntensity` because IBL has no occlusion.
+- **Motion:** the 2D framer drift (x/y/rotate keyframes + periods) is reproduced in `useFrame`; mouse tilt up to 9° (off under reduced motion); blurred-silhouette shadow plane behind the tape fades in with the concrete phase.
+- `window.__tape3d` (dev only) exposes the R3F state for console perf checks.
 
 ## Phases
 - **Phase 1** ✅ — Auth, genre cassettes, player controls, queue, VU meter, tape filter, SFX
