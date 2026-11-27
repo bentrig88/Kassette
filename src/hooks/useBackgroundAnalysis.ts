@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { usePlayerStore } from '../store/playerStore'
-import { fetchPreviewUrls } from '../services/appleMusic'
+import { fetchPreviewUrls, noPreviewReason } from '../services/appleMusic'
+import type { PreviewLookup } from '../services/appleMusic'
 import { analyzeAudioBuffer } from '../services/analysisClient'
 import { getFeatures, setFeatures, getAllKeys, makeTombstone } from '../services/featureCache'
 import type { TrackFeatures } from '../services/featureCache'
@@ -56,14 +57,14 @@ export function useBackgroundAnalysis(tracks: Track[]) {
 
       console.log(`[Kassette] Background analysis: ${uncached.length} tracks to analyze`)
 
-      // Fetch preview URLs in chunks to avoid one giant request
+      // Fetch preview URLs in chunks (cancellable between chunks)
       const CHUNK = 300
-      const previewMap = new Map<string, string>()
+      const lookup: PreviewLookup = { urls: new Map(), answered: new Set() }
       for (let i = 0; i < uncached.length; i += CHUNK) {
         if (cancelled) return
-        const chunk = uncached.slice(i, i + CHUNK)
-        const urls = await fetchPreviewUrls(chunk)
-        for (const [id, url] of urls) previewMap.set(id, url)
+        const part = await fetchPreviewUrls(uncached.slice(i, i + CHUNK))
+        for (const [id, url] of part.urls) lookup.urls.set(id, url)
+        for (const id of part.answered) lookup.answered.add(id)
       }
 
       const audioCtx = getSharedAudioContext()
@@ -72,11 +73,13 @@ export function useBackgroundAnalysis(tracks: Track[]) {
         // Skip if analyzed while we were fetching URLs (another lane / the
         // active-queue pass may have covered it).
         if (await getFeatures(track.id) !== null) return
-        const url = previewMap.get(track.id)
+        const url = lookup.urls.get(track.id)
         if (!url) {
-          // Permanently unanalyzable (no catalog entry / no preview clip) —
-          // tombstone so it is excluded from counts and never retried.
-          const tomb = makeTombstone(track.id)
+          // Tombstone only when the catalog ANSWERED (no catalog entry / no
+          // preview clip). An unanswered lookup stays retryable.
+          const reason = noPreviewReason(track, lookup)
+          if (!reason) return
+          const tomb = makeTombstone(track.id, reason)
           await setFeatures(tomb).catch(() => {})
           queueFeature(tomb)
           return

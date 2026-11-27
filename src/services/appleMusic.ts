@@ -1,6 +1,7 @@
 import { GENRES, GENRE_KEYWORDS, GENRE_COLORS } from '../types/music'
 import type { Genre, Cassette, Track } from '../types/music'
 import { getNormalizer } from './featureNormalize'
+import type { UnanalyzableReason } from './featureCache'
 import { mapPool } from '../lib/mapPool'
 import { usePlayerStore } from '../store/playerStore'
 
@@ -163,36 +164,72 @@ function mapMediaItemToTrack(item: MusicKit.MediaItem): Track {
   }
 }
 
+export interface PreviewLookup {
+  /** libraryTrackId → preview URL */
+  urls: Map<string, string>
+  /**
+   * Library ids whose catalog request SUCCEEDED. Only these can be tombstoned
+   * when they have no URL — a failed request (offline, 429, 5xx, expired
+   * token) says nothing about the track and must stay retryable.
+   */
+  answered: Set<string>
+}
+
 /**
  * Fetches 30-second preview URLs from the Apple Music catalog for a batch of tracks.
- * Returns a map of libraryTrackId → previewUrl.
  * Preview audio is unencrypted and can be decoded offline for BPM/energy/mood analysis.
+ * Each 300-id request is retried once after a short backoff.
  */
-export async function fetchPreviewUrls(tracks: Track[]): Promise<Map<string, string>> {
+export async function fetchPreviewUrls(tracks: Track[]): Promise<PreviewLookup> {
+  const urls = new Map<string, string>()
+  const answered = new Set<string>()
+  const withCatalog = tracks.filter((t) => t.catalogId)
+  if (withCatalog.length === 0) return { urls, answered }
+
   const music = getMusicKitInstance()
   const storefront: string = (music as unknown as { storefrontId?: string }).storefrontId ?? 'us'
-  const withCatalog = tracks.filter((t) => t.catalogId)
-  const result = new Map<string, string>()
-  if (withCatalog.length === 0) return result
 
-  const catalogToLibrary = new Map<string, string>()
-  for (const t of withCatalog) catalogToLibrary.set(t.catalogId!, t.id)
+  // Several library entries can point at the same catalog song.
+  const catalogToLibrary = new Map<string, string[]>()
+  for (const t of withCatalog) {
+    const ids = catalogToLibrary.get(t.catalogId!)
+    if (ids) ids.push(t.id)
+    else catalogToLibrary.set(t.catalogId!, [t.id])
+  }
 
   const CHUNK = 300
   for (let i = 0; i < withCatalog.length; i += CHUNK) {
     const chunk = withCatalog.slice(i, i + CHUNK)
     const ids = chunk.map((t) => t.catalogId!).join(',')
+    const request = () => music.api.music(`/v1/catalog/${storefront}/songs`, { ids })
+    let res: Awaited<ReturnType<typeof request>>
     try {
-      const res = await music.api.music(`/v1/catalog/${storefront}/songs`, { ids })
-      for (const song of (res.data.data ?? []) as { id: string; attributes: { previews?: { url: string }[] } }[]) {
-        const url = song.attributes.previews?.[0]?.url
-        if (!url) continue
-        const libraryId = catalogToLibrary.get(song.id)
-        if (libraryId) result.set(libraryId, url)
+      res = await request()
+    } catch {
+      try {
+        await new Promise((r) => setTimeout(r, 1000))
+        res = await request()
+      } catch {
+        continue // unanswered: these tracks stay retryable, never tombstoned
       }
-    } catch {/* skip chunk on error */}
+    }
+    for (const t of chunk) answered.add(t.id)
+    for (const song of (res.data.data ?? []) as { id: string; attributes: { previews?: { url: string }[] } }[]) {
+      const url = song.attributes.previews?.[0]?.url
+      if (!url) continue
+      for (const libraryId of catalogToLibrary.get(song.id) ?? []) urls.set(libraryId, url)
+    }
   }
-  return result
+  return { urls, answered }
+}
+
+/**
+ * Why a track has no preview URL after a lookup, or null when the lookup
+ * didn't answer for it (retry later; do NOT tombstone).
+ */
+export function noPreviewReason(track: Track, lookup: PreviewLookup): UnanalyzableReason | null {
+  if (!track.catalogId) return 'no-catalog'
+  return lookup.answered.has(track.id) ? 'no-preview' : null
 }
 
 function matchesGenre(lowerGenres: string[], genre: Genre): boolean {

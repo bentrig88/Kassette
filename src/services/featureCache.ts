@@ -14,20 +14,40 @@ export interface TrackFeatures {
   modeScore: number         // 0–1: major → 0.5+0.5·strength, minor → 0.5−0.5·strength
   danceability: number      // Danceability — groove/pulse strength
   analyzedAt: number
-  // Tombstone: the track can NEVER be analyzed (no catalog entry / no preview
+  // Tombstone: the track can't be analyzed (no catalog entry / no preview
   // clip). Cached so it is excluded from analysis retries, normalizer
   // distributions, sort scoring, and "N/M analyzed" denominators. The numeric
   // fields are zeroed sentinels — always check this flag before reading them.
   unanalyzable?: true
+  // Why it was tombstoned. Only written when the catalog actually ANSWERED
+  // (a failed lookup is retried, never tombstoned). Tombstones without a
+  // reason predate that rule and may come from a transient failure — they are
+  // swept on startup (see loadSessionFeatures). `analyzedAt` is the timestamp.
+  unanalyzableReason?: UnanalyzableReason
 }
 
-/** Cache entry marking a track as permanently unanalyzable (no preview). */
-export function makeTombstone(id: string): TrackFeatures {
+export type UnanalyzableReason = 'no-catalog' | 'no-preview'
+
+/** Cache entry marking a track as unanalyzable (no catalog entry / no preview). */
+export function makeTombstone(id: string, reason: UnanalyzableReason): TrackFeatures {
   return {
     id, bpm: 0, loudness: 0, onsetRate: 0, dynamicComplexity: 0,
     centroidHz: 0, modeScore: 0, danceability: 0,
-    analyzedAt: Date.now(), unanalyzable: true,
+    analyzedAt: Date.now(), unanalyzable: true, unanalyzableReason: reason,
   }
+}
+
+// Catalog availability changes (a song gets a preview, a storefront gains it),
+// so even confirmed tombstones are retried after this long.
+export const TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000
+
+/**
+ * A tombstone that should be dropped and retried: written before tombstones
+ * carried a reason (possibly from a transient catalog failure), or older than
+ * TOMBSTONE_TTL_MS.
+ */
+export function isStaleTombstone(f: TrackFeatures, now = Date.now()): boolean {
+  return Boolean(f.unanalyzable) && (!f.unanalyzableReason || now - f.analyzedAt > TOMBSTONE_TTL_MS)
 }
 
 const DB_NAME = 'kassette-features'
@@ -93,4 +113,40 @@ export async function getAllKeys(): Promise<Set<string>> {
     req.onsuccess = () => resolve(new Set(req.result as string[]))
     req.onerror = () => reject(req.error)
   })
+}
+
+export async function deleteFeatures(ids: string[]): Promise<void> {
+  if (ids.length === 0) return
+  const db = await openDB()
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite')
+    const store = tx.objectStore(STORE)
+    for (const id of ids) store.delete(id)
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error)
+  })
+}
+
+/** Split cached entries into those to keep and stale tombstones to retry. */
+export function partitionStaleTombstones(all: Iterable<TrackFeatures>, now = Date.now()): { keep: TrackFeatures[]; stale: string[] } {
+  const keep: TrackFeatures[] = []
+  const stale: string[] = []
+  for (const f of all) {
+    if (isStaleTombstone(f, now)) stale.push(f.id)
+    else keep.push(f)
+  }
+  return { keep, stale }
+}
+
+/**
+ * Startup load: every cached entry EXCEPT stale tombstones, which are deleted
+ * from IndexedDB first so both analysis passes see them as uncached and retry
+ * them. This is also the one-time recovery for tombstones written by the old
+ * rule (any failed catalog request tombstoned its whole 300-track chunk).
+ */
+export async function loadSessionFeatures(): Promise<{ features: TrackFeatures[]; retried: number }> {
+  const all = await getAllFeatures()
+  const { keep, stale } = partitionStaleTombstones(all.values())
+  await deleteFeatures(stale)
+  return { features: keep, retried: stale.length }
 }
