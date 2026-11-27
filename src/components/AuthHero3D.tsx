@@ -11,9 +11,11 @@ import { makeSilhouetteShadow } from './tape3d/silhouetteShadow'
 import { hasMirrorSubscribers, publishMirrorFrame } from '../lib/canvasMirror'
 
 /**
- * EXPERIMENT — the sign-in hero (auth-tape.webp: cassette + pencil + loose
- * tape) as a live 3D object: hover tilt, drag to spin, fling; it eases back
- * to the photo's pose. Lazy chunk (shares three.js with the loading tape).
+ * The sign-in hero: the original photo (auth-tape.webp: cassette + pencil +
+ * loose tape) recreated as a live 3D object — hover tilt, drag to spin,
+ * fling; it eases back to the photo's pose. The photo itself stays mounted
+ * under it as the loading / no-WebGL fallback. Lazy chunk (shares three.js
+ * with the loading tape).
  *
  * Framing: the canvas covers 40–100% of the stage width (wider than the
  * photo's box so a spun pencil isn't clipped; the red panel and the copy sit

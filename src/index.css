@@ -253,7 +253,7 @@ input[type='range'] {
 .auth-tape-wrap {
   position: absolute;
   z-index: 2;
-  transition: opacity 0.5s ease-out; /* fades out once the 3D hero (experiment) has drawn */
+  transition: opacity 0.5s ease-out; /* fades out once the 3D hero has drawn (stays as its fallback) */
   left: 75%;
   top: 50%;
   transform: translate(-50%, -50%);
@@ -262,7 +262,7 @@ input[type='range'] {
   pointer-events: none;
 }
 
-/* EXPERIMENT: 3D hero (AuthHero3D) — covers 40–100% of the stage (wider than
+/* 3D hero (AuthHero3D) — covers 40–100% of the stage (wider than
    the photo so a spun pencil isn't clipped; the scene re-centres itself on
    the .auth-tape-wrap centre), under the red panel and the content (z 3–4)
    like the photo. Keep `width` in sync with CANVAS_W in AuthHero3D. The
@@ -618,17 +618,6 @@ input[type='range'] {
   right: auto;
   left: 16px;
   align-items: flex-start;
-}
-
-.dbg-toggle--text {
-  font-family: 'Kode Mono', monospace;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.5px;
-}
-.dbg-toggle--on {
-  background: rgba(226, 0, 37, 0.85);
-  border-color: rgba(255, 255, 255, 0.45);
 }
 
 .dbg-toggle {

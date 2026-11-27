@@ -1,5 +1,9 @@
 # 3D Auth Hero — Design (experiment)
 
+> **Outcome (2026-11-27):** adopted. The 3D hero is the sign-in screen's hero; the dev photo/3D toggle
+> was removed. The photo stays rendered underneath as the loading / no-WebGL fallback. A follow-up fixed
+> the ribbon path: the right strand runs behind the cassette and drapes over the top of the pencil.
+
 ## Intent
 Recreate the sign-in screen's hero photo (`auth-tape.webp`: red cassette with a pencil through a hub,
 unspooled tape looping over the pencil and curling into a spiral, soft floor shadow) as a live 3D object

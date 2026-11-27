@@ -59,9 +59,8 @@ src/
     AuthIntro.tsx           Pre-auth Lottie loader (loading → reveal → red diagonal slides away)
     LoadingScreen.tsx       Post-auth library loading overlay (red → concrete crossfade, cycling LCD)
     LoadingTape3D.tsx       Loading-screen tape: lazy three.js/R3F cassette (reels, live LCD, bar, drag-to-spin)
-    AuthHero3D.tsx          EXPERIMENT: sign-in hero as a live 3D object (cassette + pencil + springy tape), dev toggle
+    AuthHero3D.tsx          Sign-in hero: live 3D object (cassette + pencil + springy tape) over the photo fallback
     HeroMirror.tsx          2D copy of the 3D hero for the auth screen's VHS glitch band (no 2nd WebGL context)
-    DevFlagToggle.tsx       Generic bottom-right dev button for a persisted boolean flag (useDevFlag)
     TrackScreen.tsx         Presentational now/next LCD for CassettePlayer (the 3D tape redraws the same layout into a canvas)
     TrackDisplay.tsx        Owns featuresMap subscription + normalizer; renders TrackScreen for player
     CassetteCarousel.tsx    Draggable genre cassette carousel (+ "CHOOSE YOUR GENRE" title)
@@ -655,8 +654,8 @@ Spec: `docs/superpowers/specs/2026-11-27-loading-tape-3d-design.md`. The post-au
   - **Canvas overhang** is `PAD_X` 180 / `PAD_Y` 240 px around the 495×330 slot — tall enough that a tape spun on end plus its shadow never touches the canvas edge (was cropped at 180).
 - `window.__tape3d` (dev only) exposes the R3F state for console perf checks.
 
-## 3D Sign-in Hero (experiment, branch `auth-hero-3d`)
-Spec: `docs/superpowers/specs/2026-11-27-auth-hero-3d-design.md`. The auth screen's hero photo (`auth-tape.webp`) recreated as an object users can play with: `AuthHero3D.tsx` (lazy). **Photo stays the default**; the bottom-right dev button (`DevFlagToggle`, flag `kassette-dbg-hero3d` via `useDevFlag`) switches to 3D. Preview without signing out: `/?auth-preview`.
+## 3D Sign-in Hero
+Spec: `docs/superpowers/specs/2026-11-27-auth-hero-3d-design.md`. The auth screen's hero photo (`auth-tape.webp`) recreated as an object users can play with: `AuthHero3D.tsx` (lazy). It started behind a dev photo/3D toggle; once adopted the toggle (and its `useDevFlag` / `DevFlagToggle` plumbing) was removed. The photo is still rendered underneath as the loading + no-WebGL fallback. Preview without signing out: `/?auth-preview`.
 - **Shared with the loading tape** (`tape3d/`): `lighting.tsx` (studio env + key spot), `interaction.ts` (`useSpinInteraction`: hover tilt, drag-to-spin, fling, settle to a configurable `rest` pose, `anchor` = where the object sits on the canvas), `silhouetteShadow.ts` (blurred live silhouette on a `'wall'` or `'floor'` plane), `TapeModel` with `variant: 'plain'` (no LCD / bar / wordmark / screws) and `reelSpeed`.
 - **Pose + framing were solved from the photo:** it's not straight-on — the pencil (175 mm) is ~85% in the image plane, the hub axis ~68%, the short side ~90% → the photo is 6 px/mm (in a 900-px copy) and shows SIDE B (local −z) with the pencil through the +x hub, tip toward the viewer. `REST_Z` / `REST_X_HINT` / `REST_ROLL` give the rest basis; a 13° FOV (long lens) matches its near-orthographic look. The canvas spans 40–100% of the stage (so a spun pencil isn't clipped; red panel + copy stay above it) and the scene is re-centred on the photo box (75% / 50%) with the camera distance derived from the photo's own sizing rule (`min(44vw, 1000px)`), so it lands on the photo at any viewport. Tune with a 50%-opacity photo overlay (see the session notes / design doc).
 - **Pencil** (`tape3d/Pencil.tsx`): hex body with pinstripe texture, black dipped end, wood cone + graphite tip; ~58% of it on the eraser side of the hub, like the photo.
@@ -664,7 +663,7 @@ Spec: `docs/superpowers/specs/2026-11-27-auth-hero-3d-design.md`. The auth scree
 - **Floor shadow:** silhouette of the cheap proxies (tape box + pencil cylinder, on `SHADOW_LAYER`) from above, blurred, on a floor plane just under the photo's bottom edge; shrinks/fades as the object floats (5 s, 3% of the photo height, like the CSS float).
 - **VHS glitch band:** the stage is rendered twice; only the base copy mounts the WebGL hero, the glitch copy shows `HeroMirror` — R3F `addAfterEffect` publishes each rendered frame (`lib/canvasMirror.ts`) and the mirror `drawImage`s it while the buffer is still valid.
 - **Fallback:** the photo stays mounted underneath and only fades (`show3d`) once the 3D hero has drawn; `HeroBoundary` keeps the photo if WebGL / the chunk fails.
-- **Chunks:** `vendor-three` (three + R3F, ~251 KB gz) is its own lazy chunk shared by both 3D components; `AuthHero3D` itself is ~4 KB gz. `main.tsx` warms it only when the flag is on.
+- **Chunks:** `vendor-three` (three + R3F, ~251 KB gz) is its own lazy chunk shared by both 3D components; `AuthHero3D` itself is ~4 KB gz. `main.tsx` warms both 3D chunks at boot.
 - Measured: ~40k triangles, 120 fps (ProMotion) at 1440×900 with the VHS filters, mirror, ribbon sim and shadow passes running.
 
 ## Phases

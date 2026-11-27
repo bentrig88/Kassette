@@ -1,8 +1,6 @@
 import { Component, Suspense, lazy, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { configureMusicKit, authorize } from '../services/appleMusic'
-import { HERO_3D_FLAG, useDevFlag } from '../hooks/useDevFlag'
-import { DevFlagToggle } from './DevFlagToggle'
 import { HeroMirror } from './HeroMirror'
 // import authBg from '../assets/auth/auth-background.webp'
 import authRedBack from '../assets/auth/auth-red-back.svg'
@@ -10,7 +8,8 @@ import authTape from '../assets/auth/auth-tape.webp'
 import authTapeShadow from '../assets/auth/auth-tape-shadow.webp'
 import authLogo from '../assets/auth/auth-logo.svg'
 
-// EXPERIMENT: the hero as a live 3D object (dev toggle, photo by default).
+// The hero is a live 3D object (cassette + pencil + springy tape). Lazy:
+// three.js stays out of the main bundle; main.tsx warms the chunk at boot.
 const AuthHero3D = lazy(() => import('./AuthHero3D'))
 
 /** WebGL / chunk failure → keep the photo (the 3D hero just never shows). */
@@ -22,9 +21,9 @@ class HeroBoundary extends Component<{ children: ReactNode }, { failed: boolean 
 }
 
 export function AuthScreen({ vhs }: { vhs: Record<string, number> }) {
-  const hero3d = useDevFlag(HERO_3D_FLAG)
-  const [heroReady, setHeroReady] = useState(false)
-  const show3d = hero3d && heroReady
+  // The photo stays mounted underneath until the 3D hero has drawn (and for
+  // good if WebGL / the chunk fails — see HeroBoundary).
+  const [show3d, setShow3d] = useState(false)
   const [connecting, setConnecting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const vals = vhs
@@ -141,10 +140,10 @@ export function AuthScreen({ vhs }: { vhs: Record<string, number> }) {
         <img src={authTapeShadow} alt="" className="auth-tape-shadow" />
         <img src={authTape} alt="" className="auth-tape" />
       </div>
-      {hero3d && !copy && (
+      {!copy && (
         <HeroBoundary>
           <Suspense fallback={null}>
-            <AuthHero3D onReady={() => setHeroReady(true)} />
+            <AuthHero3D onReady={() => setShow3d(true)} />
           </Suspense>
         </HeroBoundary>
       )}
@@ -191,9 +190,6 @@ export function AuthScreen({ vhs }: { vhs: Record<string, number> }) {
       {/* Identical copy, horizontally displaced, revealed only inside a moving
           horizontal band via an animated clip-path (the tracking-error strip). */}
       <div className="auth-stage auth-stage--glitch" aria-hidden="true">{stage(true)}</div>
-
-      {/* EXPERIMENT: photo ↔ 3D hero (bottom-right; 📼 sits bottom-left) */}
-      <DevFlagToggle flag={HERO_3D_FLAG} on="3D" off="IMG" title="Sign-in hero" />
 
       {/* Simple whole-layer horizontal displacement (applied to the glitch copy) */}
       <svg className="vhs-svg" aria-hidden="true">
