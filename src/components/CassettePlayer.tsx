@@ -4,7 +4,7 @@ import { motion, useMotionValue, useTransform, animate } from 'framer-motion'
 import { usePlayerStore } from '../store/playerStore'
 import { useMusicStore } from '../store/musicStore'
 import { getMusicKitInstance, playQueueFrom, queueWindowIds, windowInSync } from '../services/appleMusic'
-import { getNormalizer, isFreeTempo } from '../services/featureNormalize'
+import { getTapeNormalizer, isFreeTempo } from '../services/featureNormalize'
 import { useVUMeter } from '../hooks/useVUMeter'
 import { useAudioFilter } from '../hooks/useAudioFilter'
 import { useRewindSFX } from '../hooks/useRewindSFX'
@@ -375,7 +375,7 @@ export function CassettePlayer() {
     snappedForRef.current = currentTrack.id
     const f = store.featuresMap.get(currentTrack.id)
     if (!f || f.unanalyzable) return
-    const n = getNormalizer(store.featuresMap).normalize(f)
+    const n = getTapeNormalizer(store.featuresMap, store.currentCassette?.tracks ?? []).normalize(f)
     // Free tempo: its BPM is noise, so the Pace slider stays where it was.
     store.snapFilters(isFreeTempo(f) ? store.tempoFilter : n.pace, n.energy, n.mood)
   // eslint-disable-next-line react-hooks/exhaustive-deps

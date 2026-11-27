@@ -130,12 +130,18 @@ function blendAll(list: WeightList, sorted: Record<Component, Float64Array>, val
  * signs matter.
  */
 export function buildNormalizer(featuresMap: Map<string, TrackFeatures>): FeatureNormalizer {
-  let n = 0
-  for (const f of featuresMap.values()) if (!f.unanalyzable) n++ // tombstones carry zeroed sentinels, not data
+  return buildNormalizerFrom(featuresMap.values())
+}
+
+/** buildNormalizer over any set of features (e.g. one tape's tracks). */
+function buildNormalizerFrom(features: Iterable<TrackFeatures>): FeatureNormalizer {
+  const list: TrackFeatures[] = []
+  for (const f of features) if (!f.unanalyzable) list.push(f) // tombstones carry zeroed sentinels, not data
+  const n = list.length
   const values = {} as Record<Component, Float64Array>
   for (const c of COMPONENTS) values[c] = new Float64Array(n)
   let i = 0
-  for (const f of featuresMap.values()) {
+  for (const f of list) {
     if (f.unanalyzable) continue
     for (const c of COMPONENTS) values[c][i] = f[c]
     i++
@@ -186,6 +192,36 @@ export function getNormalizer(featuresMap: Map<string, TrackFeatures>): FeatureN
   if (!n) {
     n = buildNormalizer(featuresMap)
     memo.set(featuresMap, n)
+  }
+  return n
+}
+
+// Per-tape normalizers, keyed by featuresMap identity, then by the tape's track
+// list identity (cassette.tracks — stable until the library is reloaded).
+const tapeMemo = new WeakMap<Map<string, TrackFeatures>, WeakMap<readonly { id: string }[], FeatureNormalizer>>()
+
+/**
+ * The normalizer ranked within ONE tape's analyzed tracks, so Pace/Energy/Mood
+ * 0–100 span that tape (library-wide, a calm tape like Classical used only the
+ * bottom of the Energy slider and most positions matched nothing). Used by the
+ * slider sort, the slider markers and the LCD while a tape is inserted; the
+ * loading screen (no tape) keeps the library-wide getNormalizer().
+ */
+export function getTapeNormalizer(featuresMap: Map<string, TrackFeatures>, tapeTracks: readonly { id: string }[]): FeatureNormalizer {
+  let byTape = tapeMemo.get(featuresMap)
+  if (!byTape) {
+    byTape = new WeakMap()
+    tapeMemo.set(featuresMap, byTape)
+  }
+  let n = byTape.get(tapeTracks)
+  if (!n) {
+    const feats: TrackFeatures[] = []
+    for (const t of tapeTracks) {
+      const f = featuresMap.get(t.id)
+      if (f) feats.push(f)
+    }
+    n = buildNormalizerFrom(feats)
+    byTape.set(tapeTracks, n)
   }
   return n
 }

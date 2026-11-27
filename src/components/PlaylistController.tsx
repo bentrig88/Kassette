@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react'
 import { usePlayerStore } from '../store/playerStore'
 import { sortTracksByFilters, rebuildQueue } from '../services/appleMusic'
-import { getNormalizer } from '../services/featureNormalize'
+import { getTapeNormalizer } from '../services/featureNormalize'
 import { SubgenreSelect } from './SubgenreSelect'
 
 interface SliderProps {
@@ -91,7 +91,8 @@ export function PlaylistController() {
       // slider auto-snap is suppressed while stopped, so this can't yank the
       // sliders out of the user's hands). After that, the listening history
       // and the current track are kept, and heard tracks never come back.
-      const norm = getNormalizer(s.featuresMap)
+      // Ranked within this tape, so every slider spans the tape's own range.
+      const norm = getTapeNormalizer(s.featuresMap, s.currentCassette?.tracks ?? pool)
       const { queue, currentTrackIndex: idx, rebuiltNow } = rebuildQueue({
         queuedTracks: s.queuedTracks,
         currentTrackIndex: s.currentTrackIndex,
