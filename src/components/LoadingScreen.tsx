@@ -2,7 +2,7 @@ import { Component, Suspense, lazy, useEffect, useMemo, useRef, useState } from 
 import type { ReactNode } from 'react'
 import { motion } from 'framer-motion'
 import type { Track } from '../types/music'
-import { buildNormalizer } from '../services/featureNormalize'
+import { getNormalizer } from '../services/featureNormalize'
 import { useAssetPreloader } from '../hooks/useAssetPreloader'
 
 // Lazy: three.js + R3F live in their own chunk (kept out of the main bundle);
@@ -51,13 +51,13 @@ export function LoadingScreen({ libraryProgress, libraryDone, tracksPool, firstB
   const [nextMeta, setNextMeta] = useState<ScreenMeta | null>(null)
 
   const { progress: assetProgress, done: assetDone } = useAssetPreloader()
-  // Rebuild the normalizer (3 full sorts) only every 50 new analyses, not on
-  // every featuresMap change — it's read solely by the 450ms LCD tick, where
+  // Refresh the normalizer only every 50 new analyses, not on every
+  // featuresMap change — it's read solely by the 450ms LCD tick, where
   // percentile drift of a few tracks is invisible.
   const analyzedCount = usePlayerStore((s) => s.analyzedCount)
   const normBucket = Math.floor(analyzedCount / 50)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const normalizer = useMemo(() => buildNormalizer(usePlayerStore.getState().featuresMap), [normBucket])
+  const normalizer = useMemo(() => getNormalizer(usePlayerStore.getState().featuresMap), [normBucket])
 
   // Keep the latest pool/features/normalizer in refs so the cycle interval
   // (set up once) always reads fresh values without resetting.

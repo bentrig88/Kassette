@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react'
 import { usePlayerStore } from '../store/playerStore'
 import { sortTracksByFilters, shuffleTracks } from '../services/appleMusic'
-import { buildNormalizer } from '../services/featureNormalize'
+import { getNormalizer } from '../services/featureNormalize'
 import { SubgenreSelect } from './SubgenreSelect'
 import type { Track } from '../types/music'
 
@@ -110,7 +110,7 @@ export function PlaylistController() {
 
       let candidates = pool.filter((t) => !playedIds.has(t.id))
       if (subs.length > 0) candidates = candidates.filter((t) => t.genreNames.some((g) => subs.includes(g)))
-      const sortedUpcoming = sortTracksByFilters(candidates, s.featuresMap, tempo, energy, mood, buildNormalizer(s.featuresMap), s.touchedFilters)
+      const sortedUpcoming = sortTracksByFilters(candidates, s.featuresMap, tempo, energy, mood, getNormalizer(s.featuresMap), s.touchedFilters)
       s.setQueuedTracks([...played, ...sortedUpcoming])
 
       if (rebuild) {

@@ -1,6 +1,6 @@
-import { memo, useMemo } from 'react'
+import { memo } from 'react'
 import { usePlayerStore } from '../store/playerStore'
-import { buildNormalizer } from '../services/featureNormalize'
+import { getNormalizer } from '../services/featureNormalize'
 import { TrackScreen } from './TrackScreen'
 import type { Track } from '../types/music'
 import type { TrackFeatures } from '../services/featureCache'
@@ -19,7 +19,7 @@ interface Props {
  */
 function TrackDisplayBase({ currentTrack, nextTrack, currentTime, duration, progress }: Props) {
   const featuresMap = usePlayerStore((s) => s.featuresMap)
-  const normalizer = useMemo(() => buildNormalizer(featuresMap), [featuresMap])
+  const normalizer = getNormalizer(featuresMap)
 
   // Tombstoned tracks (no preview clip) have no real features — show NO
   // PREVIEW rather than the (false) ANALYZING… promise.

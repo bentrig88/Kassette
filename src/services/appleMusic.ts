@@ -1,6 +1,6 @@
 import { GENRES, GENRE_KEYWORDS, GENRE_COLORS } from '../types/music'
 import type { Genre, Cassette, Track } from '../types/music'
-import { buildNormalizer } from './featureNormalize'
+import { getNormalizer } from './featureNormalize'
 import { mapPool } from '../lib/mapPool'
 import { usePlayerStore } from '../store/playerStore'
 
@@ -300,7 +300,7 @@ export function sortTracksByFilters(
 
   // Precompute each analyzed track's target-distance score once (the
   // comparator stays O(1) per pair).
-  const norm = normalizer ?? buildNormalizer(featuresMap)
+  const norm = normalizer ?? getNormalizer(featuresMap)
   const score = new Map<string, number>()
   for (const t of analyzed) {
     const f = featuresMap.get(t.id)!

@@ -4,7 +4,7 @@ import { motion, useMotionValue, useTransform, animate } from 'framer-motion'
 import { usePlayerStore } from '../store/playerStore'
 import { useMusicStore } from '../store/musicStore'
 import { getMusicKitInstance, playQueueFrom } from '../services/appleMusic'
-import { buildNormalizer } from '../services/featureNormalize'
+import { getNormalizer } from '../services/featureNormalize'
 import { useVUMeter } from '../hooks/useVUMeter'
 import { useAudioFilter } from '../hooks/useAudioFilter'
 import { useRewindSFX } from '../hooks/useRewindSFX'
@@ -358,7 +358,7 @@ export function CassettePlayer() {
     if (store.playbackState === 'stopped') return
     const f = store.featuresMap.get(currentTrack.id)
     if (!f || f.unanalyzable) return
-    const n = buildNormalizer(store.featuresMap).normalize(f)
+    const n = getNormalizer(store.featuresMap).normalize(f)
     store.snapFilters(n.pace, n.energy, n.mood)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentTrack?.id])

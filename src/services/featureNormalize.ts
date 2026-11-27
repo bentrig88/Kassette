@@ -35,7 +35,7 @@ const COMPONENTS = ['bpm', 'loudness', 'onsetRate', 'dynamicComplexity', 'centro
 type Component = (typeof COMPONENTS)[number]
 
 /** Percentile rank of `v` in an ascending-sorted array: (count ≤ v) / n × 100. */
-function percentile(sorted: number[], v: number): number {
+function percentile(sorted: Float64Array, v: number): number {
   const n = sorted.length
   if (n <= 1) return 50 // not enough data to rank — treat as neutral
   let lo = 0
@@ -49,24 +49,28 @@ function percentile(sorted: number[], v: number): number {
 }
 
 /**
- * Build a normalizer from the current set of analyzed features. Cheap to
- * rebuild (one sort per component); memoize on `featuresMap` at the call site.
+ * Build a normalizer from the current set of analyzed features: one numeric
+ * typed-array sort per component (~3× faster than a comparator sort, but still
+ * ~4 ms at 10k tracks). Call sites should use getNormalizer(), which builds it
+ * once per featuresMap.
  */
 export function buildNormalizer(featuresMap: Map<string, TrackFeatures>): FeatureNormalizer {
-  const sorted: Record<Component, number[]> = {
-    bpm: [], loudness: [], onsetRate: [], dynamicComplexity: [],
-    centroidHz: [], modeScore: [], danceability: [],
-  }
+  let n = 0
+  for (const f of featuresMap.values()) if (!f.unanalyzable) n++ // tombstones carry zeroed sentinels, not data
+  const sorted = {} as Record<Component, Float64Array>
+  for (const c of COMPONENTS) sorted[c] = new Float64Array(n)
+  let i = 0
   for (const f of featuresMap.values()) {
-    if (f.unanalyzable) continue // tombstones carry zeroed sentinels, not data
-    for (const c of COMPONENTS) sorted[c].push(f[c])
+    if (f.unanalyzable) continue
+    for (const c of COMPONENTS) sorted[c][i] = f[c]
+    i++
   }
-  for (const c of COMPONENTS) sorted[c].sort((a, b) => a - b)
+  for (const c of COMPONENTS) sorted[c].sort()
 
   const P = (c: Component, f: TrackFeatures) => percentile(sorted[c], f[c])
 
   return {
-    count: sorted.bpm.length,
+    count: n,
     normalize: (f: TrackFeatures): NormalizedFeatures => ({
       pace: P('bpm', f),
       energy: Math.round(
@@ -81,4 +85,24 @@ export function buildNormalizer(featuresMap: Map<string, TrackFeatures>): Featur
       ),
     }),
   }
+}
+
+// One normalizer per featuresMap identity. The store replaces the Map on every
+// analysis update, so the Map itself is the cache key; old Maps (and their
+// normalizers) are garbage-collected with it.
+const memo = new WeakMap<Map<string, TrackFeatures>, FeatureNormalizer>()
+
+/**
+ * The normalizer for `featuresMap`, built at most once per Map. Shared by the
+ * slider sort (every tick of a drag), the slider auto-snap, the LCD and the
+ * loading screen — previously each rebuilt it (applyAll on every tick: ~12 ms
+ * at 10k tracks).
+ */
+export function getNormalizer(featuresMap: Map<string, TrackFeatures>): FeatureNormalizer {
+  let n = memo.get(featuresMap)
+  if (!n) {
+    n = buildNormalizer(featuresMap)
+    memo.set(featuresMap, n)
+  }
+  return n
 }
