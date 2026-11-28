@@ -7,7 +7,8 @@ import { HISS_GAIN } from '../lib/tapeCharacter'
  * signal path. MID adds a light hiss, LO a clear one, HI none.
  */
 
-const NOISE_SECONDS = 2
+// Long enough that the loop doesn't read as a repeating swish in quiet passages (~1.9 MB at 48 kHz).
+const NOISE_SECONDS = 10
 const HIGH_PASS_HZ = 2000
 const LOW_PASS_HZ = 12000
 const RAMP_TAU = 0.03 // s — gain changes glide, so the switch and knob never click
@@ -18,6 +19,8 @@ let input: AudioNode | null = null // the filter chain's first node
 let source: AudioBufferSourceNode | null = null
 let noise: AudioBuffer | null = null
 let target = 0
+/** Web Audio refused (disabled, or the browser's audio-context limit): stay silent, never throw. */
+let unavailable = false
 
 function ensureGraph(): AudioContext {
   if (ctx && gain && noise) return ctx
@@ -59,6 +62,17 @@ function stopSource(): void {
 
 /** Drive the hiss: on while the tape runs at MID/LO, at HISS_GAIN × volume. */
 export function setTapeHiss({ running, quality, volume }: { running: boolean; quality: AudioQuality; volume: number }): void {
+  if (unavailable) return
+  try {
+    applyHiss(running, quality, volume)
+  } catch {
+    // A throw here would unmount the whole app (it runs in a React effect).
+    unavailable = true
+    stopSource()
+  }
+}
+
+function applyHiss(running: boolean, quality: AudioQuality, volume: number): void {
   target = running ? HISS_GAIN[quality] * Math.max(0, Math.min(1, volume)) : 0
   if (target === 0) {
     if (gain && ctx) gain.gain.setTargetAtTime(0, ctx.currentTime, RAMP_TAU)
@@ -69,6 +83,11 @@ export function setTapeHiss({ running, quality, volume }: { running: boolean; qu
   if (c.state === 'suspended') void c.resume()
   startSource(c)
   gain!.gain.setTargetAtTime(target, c.currentTime, RAMP_TAU)
+}
+
+/** Length of the noise loop in seconds (null before first use) — for checks. */
+export function tapeHissLoopSeconds(): number | null {
+  return noise?.duration ?? null
 }
 
 /** The hiss gain being aimed at right now (0 when silent) — for checks. */

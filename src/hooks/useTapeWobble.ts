@@ -16,9 +16,26 @@ function setPitchKeeping(el: HTMLMediaElement, on: boolean): void {
   ;(el as HTMLMediaElement & { webkitPreservesPitch?: boolean }).webkitPreservesPitch = on
 }
 
-function resetRate(): void {
+// Each element's own pitch-keeping before the wobble took it over (MusicKit's
+// element keeps pitch; the preview player's doesn't, for its chipmunk FF), so
+// leaving the wobble restores exactly what was there — HI stays unchanged.
+const ownPitchKeeping = new WeakMap<HTMLMediaElement, boolean>()
+
+function takeOverPitch(el: HTMLMediaElement): void {
+  if (!ownPitchKeeping.has(el)) ownPitchKeeping.set(el, el.preservesPitch)
+  if (el.preservesPitch) setPitchKeeping(el, false)
+}
+
+/** Back to normal speed and the element's own pitch-keeping (unless FF owns the rate). */
+function leaveWobble(): void {
   const el = getPlaybackElement()
-  if (el && Math.abs(el.playbackRate - 1) <= FOREIGN_RATE) el.playbackRate = 1
+  if (!el) return
+  if (Math.abs(el.playbackRate - 1) <= FOREIGN_RATE && el.playbackRate !== 1) el.playbackRate = 1
+  const own = ownPitchKeeping.get(el)
+  if (own !== undefined) {
+    if (el.preservesPitch !== own) setPitchKeeping(el, own)
+    ownPitchKeeping.delete(el)
+  }
 }
 
 /**
@@ -31,7 +48,7 @@ function resetRate(): void {
 export function useTapeWobble(running: boolean, quality: AudioQuality, held: boolean): void {
   useEffect(() => {
     if (!running || held || WOBBLE[quality].wow === 0) {
-      if (!held) resetRate()
+      if (!held) leaveWobble() // held: FF/rewind own the rate (and FF chipmunks at MID/LO)
       return
     }
     const t0 = performance.now()
@@ -40,16 +57,16 @@ export function useTapeWobble(running: boolean, quality: AudioQuality, held: boo
       const el = getPlaybackElement() // re-read: MusicKit may swap or reset its element
       if (el && Math.abs(el.playbackRate - 1) <= FOREIGN_RATE) {
         if (wobbleEnabled() && !document.hidden) {
-          setPitchKeeping(el, false)
+          takeOverPitch(el)
           el.playbackRate = wobbleRate((performance.now() - t0) / 1000, quality)
-        } else if (el.playbackRate !== 1) {
-          el.playbackRate = 1
+        } else {
+          leaveWobble()
         }
       }
       raf = requestAnimationFrame(tick)
     }
     raf = requestAnimationFrame(tick)
-    const onVisibility = () => { if (document.hidden) resetRate() }
+    const onVisibility = () => { if (document.hidden) leaveWobble() }
     document.addEventListener('visibilitychange', onVisibility)
     return () => {
       cancelAnimationFrame(raf)

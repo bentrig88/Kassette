@@ -268,8 +268,15 @@ export function CassettePlayer() {
   const fbPressRef = useRef<{ startedAt: number; positionAt: number } | null>(null)
   const fbRafRef = useRef<number | null>(null)
   function getAudioEl() { return getPlaybackElement() }
-  function startFF() { setReelModifier(1); const el = getAudioEl(); if (el) el.playbackRate = 8 }
-  function stopFF() { setReelModifier(0); const el = getAudioEl(); if (el) el.playbackRate = 1 }
+  // Only a held FF resets the rate on release: the pointer merely leaving the
+  // button must not snap a MID/LO wobble to 1 for a frame (an audible blip).
+  const ffHeldRef = useRef(false)
+  function startFF() { ffHeldRef.current = true; setReelModifier(1); const el = getAudioEl(); if (el) el.playbackRate = 8 }
+  function stopFF() {
+    if (!ffHeldRef.current) return
+    ffHeldRef.current = false
+    setReelModifier(0); const el = getAudioEl(); if (el) el.playbackRate = 1
+  }
   function startFB() {
     setReelModifier(-1)
     const el = getAudioEl(); if (el) el.muted = true
