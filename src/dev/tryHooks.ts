@@ -2,6 +2,7 @@ import { fetchDemoTapes } from '../services/demoTapes'
 import { getPreviewPlayer } from '../services/previewPlayer'
 import { playQueueFrom, primePlayback, registerPreviewItems, setPlayerMode } from '../services/appleMusic'
 import { usePlayerStore } from '../store/playerStore'
+import { useMusicStore } from '../store/musicStore'
 
 /** Plays the inserted tape's last track from 28 s, to reach the tape's end quickly. */
 async function jumpToEnd(): Promise<string> {
@@ -25,6 +26,7 @@ const hooks = {
   registerPreviewItems,
   playQueueFrom,
   jumpToEnd,
+  stores: { music: useMusicStore, player: usePlayerStore },
 }
 
 declare global {

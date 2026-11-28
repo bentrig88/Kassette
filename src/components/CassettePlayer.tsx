@@ -103,7 +103,12 @@ export function CassettePlayer() {
       const states = playbackStates()
       if (state === states.playing) { setPlaybackState('playing'); setPendingPlay(false) }
       else if (state === states.paused) { setPlaybackState('paused') }
-      else if (state === states.stopped) { setPlaybackState('stopped') }
+      else if (state === states.stopped) {
+        setPlaybackState('stopped')
+        // Try-it mode: the preview player stops itself when the browser refuses
+        // to start audio — don't leave Play latched over silence.
+        if (isPreviewMode()) setPendingPlay(false)
+      }
       else if (state === states.loading || state === states.waiting) { setPlaybackState('loading'); setPendingPlay(true) }
       else if (state === states.completed) {
         setPlaybackState('stopped')
@@ -111,7 +116,7 @@ export function CassettePlayer() {
         const nextIdx = currentTrackIndexRef.current + 1
         if (nextIdx < q.length) playQueueFrom(q, nextIdx).catch(() => {})
         // Try-it mode: the demo tape is over — App shows the sign-up card.
-        else if (isPreviewMode()) usePlayerStore.getState().setTapeEnded(true)
+        else if (isPreviewMode()) { setPendingPlay(false); usePlayerStore.getState().setTapeEnded(true) }
       }
     }
 

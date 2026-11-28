@@ -98,6 +98,9 @@ export default function App() {
     // No phone layout yet: phones get a "bigger screen" card instead.
     if (isPhone()) { setPhoneCard(true); return }
     const signedIn = useMusicStore.getState().isAuthenticated
+    // Start from an empty deck: a tape left inserted belongs to the other player.
+    usePlayerStore.getState().ejectCassette()
+    useMusicStore.getState().setSelectedIndex(0)
     setPlayerMode('preview')
     setTryMode(true)
     setDemoError(false)
@@ -239,6 +242,10 @@ export default function App() {
     if (isPreviewMode()) getPreviewPlayer().stop()
     setPlayerMode('musickit')
     setTryMode(false)
+    // Leave nothing in the deck: the next session on this page (the demo, or
+    // another account) must not open with this tape inserted.
+    usePlayerStore.getState().ejectCassette()
+    useMusicStore.getState().setSelectedIndex(0)
     try {
       getMusicKitInstance().stop()
       await getMusicKitInstance().unauthorize()

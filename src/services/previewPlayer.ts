@@ -39,15 +39,20 @@ export class PreviewPlayer implements MusicKit.MusicKitInstance {
     const el = document.createElement('audio')
     el.crossOrigin = 'anonymous' // previews send ACAO: *; without this Web Audio outputs silence
     el.preload = 'auto'
+    // Tape fast-forward: let 8× playback raise the pitch (browsers keep it by default).
+    el.preservesPitch = false
+    ;(el as HTMLAudioElement & { webkitPreservesPitch?: boolean }).webkitPreservesPitch = false
     el.style.display = 'none'
     el.setAttribute('data-kassette-preview', '')
     document.body.appendChild(el)
     this.element = el
 
-    el.addEventListener('playing', () => this.setState(S.playing))
-    const buffering = () => { if (this.playbackState === S.playing) this.setState(S.waiting) }
-    el.addEventListener('waiting', buffering)
-    el.addEventListener('stalled', buffering)
+    // (A `playing` queued before a stop/pause must not flip the state back.)
+    el.addEventListener('playing', () => { if (!el.paused) this.setState(S.playing) })
+    // Only `waiting` means playback halted for data. `stalled` just means the
+    // network went quiet — buffered audio keeps playing and no `playing`
+    // follows — so mapping it left the deck in "loading" over live music.
+    el.addEventListener('waiting', () => { if (this.playbackState === S.playing) this.setState(S.waiting) })
     el.addEventListener('ended', () => this.advance())
     // A clip that fails mid-tape is skipped, never left stalling.
     // (`element.error` resets when a new src loads, so a stale event is ignored.)
