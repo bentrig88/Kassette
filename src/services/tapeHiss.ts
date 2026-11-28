@@ -1,0 +1,77 @@
+import type { AudioQuality } from '../types/music'
+import { HISS_GAIN } from '../lib/tapeCharacter'
+
+/**
+ * Tape hiss: looped band-limited white noise in its own AudioContext, like the
+ * motor sound — Apple's DRM can't block it, and it doesn't touch the music's
+ * signal path. MID adds a light hiss, LO a clear one, HI none.
+ */
+
+const NOISE_SECONDS = 2
+const HIGH_PASS_HZ = 2000
+const LOW_PASS_HZ = 12000
+const RAMP_TAU = 0.03 // s — gain changes glide, so the switch and knob never click
+
+let ctx: AudioContext | null = null
+let gain: GainNode | null = null
+let input: AudioNode | null = null // the filter chain's first node
+let source: AudioBufferSourceNode | null = null
+let noise: AudioBuffer | null = null
+let target = 0
+
+function ensureGraph(): AudioContext {
+  if (ctx && gain && noise) return ctx
+  ctx = new AudioContext()
+  const buffer = ctx.createBuffer(1, NOISE_SECONDS * ctx.sampleRate, ctx.sampleRate)
+  const data = buffer.getChannelData(0)
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
+  noise = buffer
+  const highPass = ctx.createBiquadFilter()
+  highPass.type = 'highpass'
+  highPass.frequency.value = HIGH_PASS_HZ
+  const lowPass = ctx.createBiquadFilter()
+  lowPass.type = 'lowpass'
+  lowPass.frequency.value = LOW_PASS_HZ
+  gain = ctx.createGain()
+  gain.gain.value = 0
+  highPass.connect(lowPass)
+  lowPass.connect(gain)
+  gain.connect(ctx.destination)
+  input = highPass
+  return ctx
+}
+
+function startSource(c: AudioContext): void {
+  if (source || !noise || !input) return
+  source = c.createBufferSource()
+  source.buffer = noise
+  source.loop = true
+  source.connect(input)
+  source.start()
+}
+
+function stopSource(): void {
+  if (!source) return
+  try { source.stop() } catch { /* already stopped */ }
+  source.disconnect()
+  source = null
+}
+
+/** Drive the hiss: on while the tape runs at MID/LO, at HISS_GAIN × volume. */
+export function setTapeHiss({ running, quality, volume }: { running: boolean; quality: AudioQuality; volume: number }): void {
+  target = running ? HISS_GAIN[quality] * Math.max(0, Math.min(1, volume)) : 0
+  if (target === 0) {
+    if (gain && ctx) gain.gain.setTargetAtTime(0, ctx.currentTime, RAMP_TAU)
+    stopSource()
+    return
+  }
+  const c = ensureGraph()
+  if (c.state === 'suspended') void c.resume()
+  startSource(c)
+  gain!.gain.setTargetAtTime(target, c.currentTime, RAMP_TAU)
+}
+
+/** The hiss gain being aimed at right now (0 when silent) — for checks. */
+export function tapeHissLevel(): number {
+  return source ? target : 0
+}

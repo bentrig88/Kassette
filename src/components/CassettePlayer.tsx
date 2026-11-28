@@ -12,6 +12,7 @@ import { useRewindSFX } from '../hooks/useRewindSFX'
 import { useButtonSFX } from '../hooks/useButtonSFX'
 import { useDoorSFX } from '../hooks/useDoorSFX'
 import { useMotorSFX } from '../hooks/useMotorSFX'
+import { useTapeHiss } from '../hooks/useTapeHiss'
 import { usePreviewAnalysis } from '../hooks/usePreviewAnalysis'
 import { useKeyboardNav } from '../hooks/useKeyboardNav'
 import type { AudioQuality } from '../types/music'
@@ -78,6 +79,7 @@ export function CassettePlayer() {
 
   const bars = useVUMeter(isPlaying, isPreviewMode() ? previewAnalyser : undefined)
   useMotorSFX(isPlaying || playbackState === 'loading')
+  useTapeHiss(isPlaying || playbackState === 'loading', quality, volume)
   useAudioFilter(quality, isPlaying)
   const rewindSFX = useRewindSFX()
   const { playReg, playEject } = useButtonSFX()
