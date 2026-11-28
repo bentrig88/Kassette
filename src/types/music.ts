@@ -12,6 +12,8 @@ export const GENRE_COLORS: Record<Genre, string> = {
   'Pop': '#e91e8c',
 }
 
+// Fallback only: tapes come from the explicit table in services/genreTable.ts;
+// these keywords place genre names it doesn't list (longest match wins).
 export const GENRE_KEYWORDS: Record<Genre, string[]> = {
   'Rock': [
     'rock', 'metal', 'punk', 'grunge', 'alternative', 'indie rock', 'hard rock',
@@ -32,7 +34,7 @@ export const GENRE_KEYWORDS: Record<Genre, string[]> = {
   ],
   'Classical': [
     'classical', 'orchestra', 'symphony', 'opera', 'chamber', 'baroque', 'piano',
-    'instrumental', 'score',
+    'instrumental', 'score', 'classique',
   ],
   'Folk': [
     'folk', 'country', 'bluegrass', 'acoustic', 'folk-rock', 'alternative folk',
@@ -42,7 +44,7 @@ export const GENRE_KEYWORDS: Record<Genre, string[]> = {
     'jazz', 'fusion', 'bebop', 'swing', 'bossa nova', 'smooth jazz', 'contemporary jazz',
   ],
   'Pop': [
-    'pop', 'french pop', 'synth-pop', 'indie pop', 'dream pop', 'holiday', 'vocal',
+    'pop', 'french pop', 'synth-pop', 'indie pop', 'dream pop', 'holiday', 'vocal', 'variété',
   ],
 }
 

@@ -1,5 +1,6 @@
-import { GENRES, GENRE_KEYWORDS, GENRE_COLORS } from '../types/music'
+import { GENRES, GENRE_COLORS } from '../types/music'
 import type { Genre, Cassette, Track, PlaybackState } from '../types/music'
+import { tapeForTrack } from './genreTable'
 import { getNormalizer, isFreeTempo } from './featureNormalize'
 import type { UnanalyzableReason } from './featureCache'
 import { mapPool } from '../lib/mapPool'
@@ -232,27 +233,28 @@ export function noPreviewReason(track: Track, lookup: PreviewLookup): Unanalyzab
   return lookup.answered.has(track.id) ? 'no-preview' : null
 }
 
-function matchesGenre(lowerGenres: string[], genre: Genre): boolean {
-  const keywords = GENRE_KEYWORDS[genre]
-  return keywords.some((kw) => lowerGenres.some((tg) => tg.includes(kw)))
-}
-
 export function buildCassettes(tracks: Track[]): Cassette[] {
-  const lowered = tracks.map((t) => ({ track: t, lower: t.genreNames.map((g) => g.toLowerCase()) }))
-  const cassettes: Cassette[] = []
-
-  for (const genre of GENRES) {
-    const matched = lowered.filter((x) => matchesGenre(x.lower, genre)).map((x) => x.track)
-    if (matched.length > 0) {
-      cassettes.push({
-        id: genre,
-        genre,
-        tracks: matched,
-        color: GENRE_COLORS[genre],
-      })
-    }
+  // One tape per track (services/genreTable.ts), not every tape whose keyword
+  // its genre name contains.
+  const byTape = new Map<Genre, Track[]>()
+  let none = 0
+  for (const t of tracks) {
+    const tape = tapeForTrack(t)
+    if (!tape) { none++; continue }
+    const list = byTape.get(tape)
+    if (list) list.push(t)
+    else byTape.set(tape, [t])
+  }
+  if (import.meta.env.DEV && none > 0) {
+    const names = new Set(tracks.filter((t) => !tapeForTrack(t)).flatMap((t) => t.genreNames))
+    console.log(`[Kassette] ${none} tracks on no tape; their genres: ${[...names].join(', ')}`)
   }
 
+  const cassettes: Cassette[] = []
+  for (const genre of GENRES) {
+    const matched = byTape.get(genre)
+    if (matched) cassettes.push({ id: genre, genre, tracks: matched, color: GENRE_COLORS[genre] })
+  }
   return cassettes
 }
 
