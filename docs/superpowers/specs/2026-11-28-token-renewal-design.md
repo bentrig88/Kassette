@@ -39,6 +39,7 @@ Kassette's MusicKit developer token is baked into the build (`VITE_APPLE_MUSIC_D
   - **One self-contained file.** It also exports the pure `mintDeveloperToken(config, now)` so dev can reuse it. It has no relative imports, because ESM functions on Vercel need file extensions on imports and a single file avoids that.
 - **Origin lock, on by default:**
   - **What it does:** the token's `origin` claim lists the deployment's own sites, so a copied token is useless anywhere else.
+    *Measured after launch (2026-11-28): Apple's catalog API returned 200 for the locked token from a foreign `Origin` too, so it doesn't enforce the claim there; the 30-day lifetime is what limits a copied token.*
   - **Which sites:** `https://` plus each of `VERCEL_PROJECT_PRODUCTION_URL`, `VERCEL_URL` and `VERCEL_BRANCH_URL`, plus any listed in an optional comma-separated `APPLE_MUSIC_TOKEN_ORIGINS` (for extra custom domains).
   - **Built from Vercel's system env, not from the request.** The CDN-cached token is the same for every visitor, and a forged Host header can't steer it.
   - **Off switch:** `APPLE_MUSIC_TOKEN_ORIGIN_LOCK=off` drops the claim. Apple documents the claim as optional but recommended for web, forum reports about it are mixed, and today's token has none.
