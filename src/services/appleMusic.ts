@@ -267,61 +267,42 @@ export function shuffleTracks(tracks: Track[]): Track[] {
 }
 
 /**
- * Sets MusicKit queue to the cassette's tracks and optionally starts playback.
+ * Shuffles the WHOLE cassette into the insert-time queue (no 100-track cap any
+ * more: filters reach every track of the tape) and pre-loads MusicKit with the
+ * first window of it. MusicKit only ever holds one 20-track window — Play
+ * re-issues it from our queue via playQueueFrom.
  */
 export async function loadCassetteQueue(cassette: Cassette, startIndex = 0): Promise<Track[]> {
   const music = MusicKit.getInstance()
 
-  const slice = shuffleTracks(cassette.tracks).slice(0, 100)
+  const shuffled = shuffleTracks(cassette.tracks)
 
   // Use original MediaItems from cache — they carry cloudId set by MusicKit's API
-  const items = slice
+  const items = shuffled
+    .slice(startIndex, startIndex + WINDOW)
     .map((t) => rawItemCache.get(t.id))
     .filter((item): item is MusicKit.MediaItem => item !== undefined)
 
   await music.setQueue({ items })
 
-  if (startIndex > 0) {
-    await music.changeToMediaAtIndex(startIndex)
-  }
-
-  return slice
+  return shuffled
 }
 
 export function getMusicKitInstance(): MusicKit.MusicKitInstance {
   return MusicKit.getInstance()
 }
 
-export interface TouchedFilters {
-  tempo: boolean
-  energy: boolean
-  mood: boolean
+/** Slider targets, 0–100 within the inserted tape; null = Any (that slider doesn't filter). */
+export interface FilterTargets {
+  tempo: number | null
+  energy: number | null
+  mood: number | null
 }
 
-/**
- * Sorts tracks so the ones closest to the slider TARGETS come first.
- *
- * Each slider (0–100) is a target percentile within the analyzed library, but
- * it only participates once the user has actually moved it (`touched`) — an
- * untouched slider expresses no preference. A track's score is the summed
- * distance |target − track percentile| over the touched dimensions; lower =
- * earlier in the queue. This makes every slider position meaningful (Pace 70
- * prefers mid-fast tracks over the very fastest), unlike the old directional-
- * weight scheme where 55 and 100 produced the same order.
- *
- * A track whose BPM can't be trusted gets a Pace penalty (pacePenalty): a
- * free-tempo track (no steady beat in its preview) or a (legacy, multifeature)
- * BPM confidence in Essentia's "low" band. Rubato/ambient detections then
- * never rank as a good match for ANY Pace target. This replaced a shrink toward 50, which made
- * shaky tracks look ideal for mid targets and kept confident multifeature
- * tracks from ever reaching the extremes (degara records, with no confidence,
- * then filled 98% of the top 20 at Pace 100). Records without a confidence
- * (degara) and normal-confidence ones are scored as-is. Display (LCD BPM,
- * slider snap) is unaffected.
- *
- * With no touched sliders the pool order is preserved verbatim; otherwise
- * unanalyzed tracks go to the end in their original (shuffled) order.
- */
+export function hasFilters(t: FilterTargets): boolean {
+  return t.tempo !== null || t.energy !== null || t.mood !== null
+}
+
 // RhythmExtractor2013 confidence below 1.5 (of 5.32) is "low" per Essentia's
 // docs; rescaled to 0–1 that's 0.28. Below it, the Pace penalty ramps up to
 // LOW_CONFIDENCE_PENALTY percentile points at confidence 0.
@@ -343,42 +324,133 @@ export function pacePenalty(f: import('../services/featureCache').TrackFeatures)
   return isFreeTempo(f) ? LOW_CONFIDENCE_PENALTY : lowConfidencePenalty(f.bpmConfidence)
 }
 
+// Match band: a track "matches" when it is within ±MATCH_BAND of EVERY set
+// target (per slider, on the tape's 0–100 scale). If fewer than
+// MIN_BAND_TRACKS candidates match, the band widens in BAND_STEP steps up to
+// MAX_BAND, so a sparse tape still yields a playable set.
+export const MATCH_BAND = 20
+const MIN_BAND_TRACKS = 15
+const BAND_STEP = 5
+const MAX_BAND = 50
+
+// How far ahead artist spacing may pull a track forward to break up a run.
+const ARTIST_SPACING_WINDOW = 12
+
+const artistKey = (t: Track) => t.artistName.trim().toLowerCase()
+
+/**
+ * Reorders `list` so no two consecutive tracks share an artist where that can
+ * be fixed by pulling a different-artist track forward from the next
+ * ARTIST_SPACING_WINDOW positions (order otherwise preserved). `prev` is the
+ * artist just before the list.
+ */
+export function spaceArtists(list: Track[], prev: string | null = null): Track[] {
+  const out = [...list]
+  let last = prev
+  for (let i = 0; i < out.length; i++) {
+    if (last !== null && artistKey(out[i]) === last) {
+      const end = Math.min(out.length, i + 1 + ARTIST_SPACING_WINDOW)
+      for (let j = i + 1; j < end; j++) {
+        if (artistKey(out[j]) !== last) {
+          const [t] = out.splice(j, 1)
+          out.splice(i, 0, t)
+          break
+        }
+      }
+    }
+    last = artistKey(out[i])
+  }
+  return out
+}
+
+export interface FilterOrder {
+  tracks: Track[]
+  /** The match band actually used (± per set slider); 0 when no target is set. */
+  band: number
+}
+
+/**
+ * Orders tracks for the slider TARGETS (0–100 within the inserted tape; null
+ * = Any, no preference):
+ *
+ * 1. The MATCH BAND — tracks within ±band of every set target — in the order
+ *    they come in (the pool's per-insert shuffle, so the order is mixtape-like
+ *    and stable while a slider is dragged), never the same artist twice in a
+ *    row where avoidable.
+ * 2. Then the rest, closest first: a track's distance is the summed
+ *    |target − track percentile| over the set sliders. Before, the whole tape
+ *    was closest-first, so it played as a gradient (90, 88, 86…) that drifted
+ *    toward the OPPOSITE of the target once the matches ran out.
+ *    Tracks without features (not analyzed yet, or no preview) are never in
+ *    the band; they sit among the rest at their EXPECTED distance — the
+ *    average distance of a random track, (t² + (100 − t)²) / 200 per set
+ *    slider — so a known poor match never outranks a track that simply hasn't
+ *    been analyzed yet (they used to go last, behind every analyzed track).
+ *
+ * A track whose BPM can't be trusted gets a Pace penalty (pacePenalty): a
+ * free-tempo track (no steady beat in its preview) or a (legacy, multifeature)
+ * BPM confidence in Essentia's "low" band, so rubato/ambient detections never
+ * count as a match for ANY Pace target.
+ *
+ * With no targets set the pool order is preserved verbatim.
+ */
+export function orderByFilters(
+  tracks: Track[],
+  featuresMap: Map<string, import('../services/featureCache').TrackFeatures>,
+  targets: FilterTargets,
+  normalizer?: import('../services/featureNormalize').FeatureNormalizer,
+): FilterOrder {
+  if (!hasFilters(targets)) return { tracks: [...tracks], band: 0 }
+  const { tempo, energy, mood } = targets
+  const norm = normalizer ?? getNormalizer(featuresMap)
+
+  // Per analyzed track: summed distance, and the WORST single-slider distance
+  // (band membership needs every set slider within the band).
+  const analyzed: { t: Track; d: number; worst: number; i: number }[] = []
+  const unknown: { t: Track; d: number; i: number }[] = []
+  const expected = expectedDistance(targets)
+  tracks.forEach((t, i) => {
+    const f = featuresMap.get(t.id)
+    if (!f || f.unanalyzable) { unknown.push({ t, d: expected, i }); return }
+    const n = norm.normalize(f)
+    let d = 0
+    let worst = 0
+    const add = (x: number) => { d += x; worst = Math.max(worst, x) }
+    if (tempo !== null) add(Math.abs(tempo - n.pace) + pacePenalty(f))
+    if (energy !== null) add(Math.abs(energy - n.energy))
+    if (mood !== null) add(Math.abs(mood - n.mood))
+    analyzed.push({ t, d, worst, i })
+  })
+
+  let band = MATCH_BAND
+  while (band < MAX_BAND && analyzed.filter((a) => a.worst <= band).length < MIN_BAND_TRACKS) band += BAND_STEP
+
+  const inBand = analyzed.filter((a) => a.worst <= band).map((a) => a.t) // pool order
+  const rest = [...analyzed.filter((a) => a.worst > band), ...unknown].sort((a, b) => a.d - b.d || a.i - b.i).map((a) => a.t)
+
+  const bandPart = spaceArtists(inBand)
+  const restPart = spaceArtists(rest, bandPart.length ? artistKey(bandPart[bandPart.length - 1]) : null)
+  return { tracks: [...bandPart, ...restPart], band }
+}
+
+/**
+ * Expected summed distance of a track whose values are unknown — a uniform
+ * random position: E|t − U| = (t² + (100 − t)²) / 200 per set slider.
+ */
+export function expectedDistance(targets: FilterTargets): number {
+  let e = 0
+  for (const t of [targets.tempo, targets.energy, targets.mood]) if (t !== null) e += (t * t + (100 - t) * (100 - t)) / 200
+  return e
+}
+
+/** orderByFilters' track order only. */
 export function sortTracksByFilters(
   tracks: Track[],
   featuresMap: Map<string, import('../services/featureCache').TrackFeatures>,
-  tempo: number,
-  energy: number,
-  mood: number,
+  targets: FilterTargets,
   normalizer?: import('../services/featureNormalize').FeatureNormalizer,
-  touched: TouchedFilters = { tempo: true, energy: true, mood: true }
 ): Track[] {
-  if (!touched.tempo && !touched.energy && !touched.mood) return [...tracks]
-
-  const analyzed: Track[] = []
-  const unanalyzed: Track[] = []
-  for (const t of tracks) {
-    const f = featuresMap.get(t.id)
-    if (f && !f.unanalyzable) analyzed.push(t)
-    else unanalyzed.push(t)
-  }
-
-  // Precompute each analyzed track's target-distance score once (the
-  // comparator stays O(1) per pair).
-  const norm = normalizer ?? getNormalizer(featuresMap)
-  const score = new Map<string, number>()
-  for (const t of analyzed) {
-    const f = featuresMap.get(t.id)!
-    const n = norm.normalize(f)
-    let d = 0
-    if (touched.tempo) d += Math.abs(tempo - n.pace) + pacePenalty(f)
-    if (touched.energy) d += Math.abs(energy - n.energy)
-    if (touched.mood) d += Math.abs(mood - n.mood)
-    score.set(t.id, d)
-  }
-
-  analyzed.sort((a, b) => score.get(a.id)! - score.get(b.id)!)
-
-  return [...analyzed, ...unanalyzed]
+  return orderByFilters(tracks, featuresMap, targets, normalizer).tracks
 }
 
 export interface QueueRebuildInput {
@@ -393,6 +465,8 @@ export interface QueueRebuildInput {
   subgenres: string[]
   /** Orders the upcoming candidates (the slider sort). */
   sort: (candidates: Track[]) => Track[]
+  /** Keep NOW even before the first Play (live re-sorts as analyses arrive). */
+  keepNow?: boolean
 }
 
 /**
@@ -410,8 +484,8 @@ export interface QueueRebuildInput {
  * by a re-sync jump) go back into the candidates.
  */
 export function rebuildQueue(input: QueueRebuildInput): { queue: Track[]; currentTrackIndex: number; rebuiltNow: boolean } {
-  const { queuedTracks, currentTrackIndex, playedIds, playbackState, pool, subgenres, sort } = input
-  const rebuiltNow = playbackState === 'stopped' && playedIds.size === 0
+  const { queuedTracks, currentTrackIndex, playedIds, playbackState, pool, subgenres, sort, keepNow } = input
+  const rebuiltNow = !keepNow && playbackState === 'stopped' && playedIds.size === 0
   const current = rebuiltNow ? undefined : queuedTracks[currentTrackIndex]
   const history = rebuiltNow
     ? []

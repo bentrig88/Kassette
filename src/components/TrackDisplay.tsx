@@ -1,6 +1,6 @@
 import { memo } from 'react'
 import { usePlayerStore } from '../store/playerStore'
-import { getNormalizer, isFreeTempo } from '../services/featureNormalize'
+import { getNormalizer, getTapeNormalizer, isFreeTempo } from '../services/featureNormalize'
 import { TrackScreen } from './TrackScreen'
 import type { Track } from '../types/music'
 import type { TrackFeatures } from '../services/featureCache'
@@ -19,7 +19,9 @@ interface Props {
  */
 function TrackDisplayBase({ currentTrack, nextTrack, currentTime, duration, progress }: Props) {
   const featuresMap = usePlayerStore((s) => s.featuresMap)
-  const normalizer = getNormalizer(featuresMap)
+  const currentCassette = usePlayerStore((s) => s.currentCassette)
+  // NRG / MOOD on the LCD use the same per-tape scale as the sliders.
+  const normalizer = currentCassette ? getTapeNormalizer(featuresMap, currentCassette.tracks) : getNormalizer(featuresMap)
 
   // Tombstoned tracks (no preview clip) have no real features — show NO
   // PREVIEW rather than the (false) ANALYZING… promise.

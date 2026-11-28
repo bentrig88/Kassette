@@ -1594,6 +1594,50 @@ input[type='range'] {
   line-height: 1;
 }
 
+/* Label left, the target ("Any" or a number) + reset on the right. */
+.pf-filter-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.pf-filter-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: 'Afacad', sans-serif;
+  font-weight: 500;
+  font-size: 15px;
+  color: rgba(255, 255, 255, 0.85);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.pf-reset {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.pf-reset:hover {
+  background: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.6);
+}
+
+.pf-reset:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 1px;
+}
+
 .pf-slider-track {
   background: rgba(255, 255, 255, 0.17);
   border: 1px solid rgba(255, 255, 255, 0.2);
@@ -1608,12 +1652,10 @@ input[type='range'] {
   display: block;
   width: 100%;
   height: 7px;
-  background: linear-gradient(
-    to right,
-    #E20025 var(--pf-fill, 50%),
-    rgba(255, 255, 255, 0.12) var(--pf-fill, 50%)
-  );
+  /* A neutral rail: the thumb is a TARGET, so no fill from 0 (that read as a range). */
+  background: rgba(255, 255, 255, 0.12);
   border-radius: 36px;
+  position: relative;
   outline: none;
   cursor: pointer;
   margin: 0;
@@ -1643,6 +1685,59 @@ input[type='range'] {
   height: 7px;
   border-radius: 36px;
   background: transparent;
+}
+
+/* "Any": no target — a hollow thumb parked in the middle. */
+.pf-slider-track--any .pf-slider::-webkit-slider-thumb {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.55);
+}
+
+.pf-slider-track--any .pf-slider::-moz-range-thumb {
+  background: transparent;
+  border: 2px solid rgba(255, 255, 255, 0.55);
+}
+
+/* Positions the playing-track tick on the same scale as the thumb's travel
+   (centre of a 20px thumb at 0 → 10px, at 100 → 100% − 10px). */
+.pf-slider-rail {
+  position: relative;
+}
+
+/* The match band around a target (± the band width, on the thumb-travel scale). */
+.pf-band {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  left: calc(10px + (100% - 20px) * var(--pf-lo, 30) / 100);
+  width: calc((100% - 20px) * (var(--pf-hi, 70) - var(--pf-lo, 30)) / 100);
+  border-radius: 8px;
+  background: rgba(226, 0, 37, 0.38);
+  pointer-events: none;
+  transition: left 0.2s ease-out, width 0.2s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pf-band { transition: none; }
+}
+
+.pf-marker {
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  left: calc(10px + (100% - 20px) * var(--pf-pos, 50) / 100);
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+  z-index: 1;
+  transition: left 0.35s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pf-marker { transition: none; }
 }
 
 .pf-labels {

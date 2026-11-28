@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { usePlayerStore } from '../store/playerStore'
 import { fetchPreviewUrls, noPreviewReason } from '../services/appleMusic'
 import { analyzeAudioBuffer } from '../services/analysisClient'
-import { getFeatures, setFeatures, makeTombstone } from '../services/featureCache'
+import { getAllKeys, setFeatures, makeTombstone } from '../services/featureCache'
 import { getSharedAudioContext, beginAnalysis, endAnalysis } from '../lib/analysisShared'
 import { mapPool } from '../lib/mapPool'
 import type { Track } from '../types/music'
@@ -34,10 +34,10 @@ export function usePreviewAnalysis(tracks: Track[]) {
     let cancelled = false
 
     async function run() {
-      // Skip tracks already in IndexedDB
-      const uncached = (
-        await Promise.all(queue.map(async (t) => ((await getFeatures(t.id)) ? null : t)))
-      ).filter((t): t is Track => t !== null)
+      // Skip tracks already in IndexedDB — one key read, not one get per
+      // track (the queue is now the whole tape, possibly thousands of tracks).
+      const have = await getAllKeys()
+      const uncached = queue.filter((t) => !have.has(t.id))
 
       if (cancelled || uncached.length === 0) return
 
