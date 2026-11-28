@@ -11,9 +11,12 @@ import {
   getRawItemEntries,
   restoreRawItems,
   setPlayerMode,
+  isPreviewMode,
   registerPreviewItems,
   connectAppleMusic,
 } from './services/appleMusic'
+import { getPreviewPlayer } from './services/previewPlayer'
+import { isPhone } from './lib/device'
 import { fetchDemoTapes, GET_APPLE_MUSIC_URL } from './services/demoTapes'
 import { loadLibrarySnapshot, saveLibrarySnapshot, clearLibrarySnapshot } from './services/libraryCache'
 import { backgroundForGenre } from './assets/background/genreBackgrounds'
@@ -79,6 +82,8 @@ export default function App() {
   const [demoError, setDemoError] = useState(false)
   const [connecting, setConnecting] = useState(false)
   const [connectError, setConnectError] = useState(false)
+  const [phoneCard, setPhoneCard] = useState(false)
+  const [linkCopied, setLinkCopied] = useState(false)
   const [loadingComplete, setLoadingComplete] = useState(false)
   const [tracksSoFar, setTracksSoFar] = useState<Track[]>([])
 
@@ -90,6 +95,8 @@ export default function App() {
   // Try-it mode: demo tapes from Apple's genre charts, played as 30 s
   // previews by the preview player (no account, no MusicKit at runtime).
   const startTryMode = useCallback(async () => {
+    // No phone layout yet: phones get a "bigger screen" card instead.
+    if (isPhone()) { setPhoneCard(true); return }
     const signedIn = useMusicStore.getState().isAuthenticated
     setPlayerMode('preview')
     setTryMode(true)
@@ -169,6 +176,18 @@ export default function App() {
       setLoadingProgress(0)
       setError(null)
 
+      // DEV ONLY: `?force-empty` / `?force-library-error` show the screens a
+      // brand-new (empty) or subscription-less account would get.
+      if (import.meta.env.DEV) {
+        const dev = new URLSearchParams(window.location.search)
+        if (dev.has('force-empty') || dev.has('force-library-error')) {
+          if (dev.has('force-library-error')) setError('Forced library error (dev)')
+          else { setCassettes([]); setAllTracks([]); setLoadingProgress(100) }
+          setLoading(false)
+          return
+        }
+      }
+
       // Cache-first: render cassettes instantly from the IndexedDB snapshot,
       // then revalidate against the API in the background. The snapshot also
       // restores the raw MediaItems (cloudId) so playback works from cache.
@@ -215,6 +234,11 @@ export default function App() {
   }, [isAuthenticated, setLoading, setLoadingProgress, setError, setCassettes, setAllTracks])
 
   const handleSignOut = async () => {
+    // Leaving a signed-in demo: silence the previews and hand playback back
+    // to MusicKit, so the unauthorize below reaches Apple, not the preview player.
+    if (isPreviewMode()) getPreviewPlayer().stop()
+    setPlayerMode('musickit')
+    setTryMode(false)
     try {
       getMusicKitInstance().stop()
       await getMusicKitInstance().unauthorize()
@@ -264,6 +288,8 @@ export default function App() {
           >
             Try again
           </button>
+          <button className="auth-button" onClick={startTryMode}>Try the demo tapes</button>
+          <a className="auth-button" href={GET_APPLE_MUSIC_URL} target="_blank" rel="noopener">Get Apple Music</a>
         </div>
       </div>
     )
@@ -322,15 +348,15 @@ export default function App() {
     // genre. The LoadingScreen overlay has unmounted, so show an empty state
     // instead of a blank viewport.
     screen = (
-      <div className="loading-screen">
-        <div className="loading-card">
-          <div className="loading-title">No cassettes to show</div>
-          <p style={{ marginBottom: '1rem' }}>
-            None of the tracks in your library matched a genre we recognize.
-          </p>
-          <button className="auth-button" onClick={handleSignOut}>Sign out</button>
-        </div>
-      </div>
+      <TryCard
+        title="Your library has no music yet"
+        body="Add songs or albums in Apple Music, then come back. Meanwhile, try the demo tapes."
+        actions={[
+          { label: 'Try the demo tapes', onClick: startTryMode, primary: true },
+          { label: 'Get Apple Music', href: GET_APPLE_MUSIC_URL },
+          { label: 'Sign out', onClick: handleSignOut },
+        ]}
+      />
     )
   }
   // While the library is still fetching (authed, no error, cassettes not built
@@ -349,6 +375,25 @@ export default function App() {
           tracksPool={tracksSoFar}
           firstBackgroundUrl={cassettes.length > 0 ? backgroundForGenre(cassettes[0].genre) : null}
           onComplete={() => setLoadingComplete(true)}
+        />
+      )}
+      {phoneCard && (
+        <TryCard
+          title="Kassette is made for a bigger screen."
+          body="Open this link on your computer to try it."
+          onClose={() => setPhoneCard(false)}
+          actions={[
+            {
+              label: linkCopied ? 'Copied' : 'Copy link',
+              primary: true,
+              onClick: () => {
+                navigator.clipboard?.writeText(`${window.location.origin}/?try`)
+                  .then(() => setLinkCopied(true))
+                  .catch(() => {})
+              },
+            },
+            { label: 'Get Apple Music', href: GET_APPLE_MUSIC_URL },
+          ]}
         />
       )}
       {/* VHS overlay + tuning panel — on top of every screen, click-through.
