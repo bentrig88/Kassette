@@ -39,11 +39,16 @@ src/
     featureCache.ts     IndexedDB cache (kassette-features v9; records carry schema + method, FEATURE_SCHEMA; upgrades never wipe); connection cached module-level; getAllKeys() for bulk existence check; loadSessionFeatures() startup load + stale-tombstone sweep
     featureNormalize.ts getNormalizer() / getTapeNormalizer() (memoised) — per-component mid-rank percentiles (library, or the inserted tape), composed into pace/energy/mood via signed ENERGY_WEIGHTS/MOOD_WEIGHTS and re-ranked; isFreeTempo()
     genreTable.ts       Apple genre name → exactly one tape (explicit table, keyword fallback); tapeForTrack()
+    demoTapes.ts        Try-it mode: fetchDemoTapes() — 8 tapes from Apple's genre charts (dev token, plain fetch), 30 s preview tracks
+    previewPlayer.ts    Try-it mode: PreviewPlayer — the MusicKit slice the deck uses, playing previews through one <audio> + its own Web Audio graph
   workers/
     analysis.worker.ts  Analysis worker (one instance per pool slot): runs analyzePCM off the main thread
   lib/
     mapPool.ts          Bounded-concurrency async pool (used by the analysis hooks)
     analysisShared.ts   Shared 44.1 kHz decode OfflineAudioContext, in-flight Set (beginAnalysis/endAnalysis), active-tape hold (holdActive/whenActiveIdle)
+    playbackStates.ts   MusicKit's PlaybackStates numbers without its script (playbackStates())
+    tapeQuality.ts      LO/MID/HI low-pass CUTOFF table (shared by useAudioFilter and the preview player)
+    device.ts           isPhone() — coarse pointer + short side < 768 px (try-it mode's phone card)
     analysisJob.ts      One track's analysis (lookup → fetch → decode → worker → IndexedDB) + planAnalysis (unanalyzed first, then top-ups) + runAnalysisJobs (chunked, pipelined lookups)
   hooks/
     useKeyboardNav.ts   Left/right arrow key navigation for carousel
@@ -78,11 +83,13 @@ src/
     VhsDebug.tsx            Dev 📼 panel: all VHS + displacement-band sliders (bottom-left)
     BackgroundDebug.tsx     Dev ⚙ panel: blur + dark-overlay sliders (CSS vars, localStorage)
     SubgenreSelect.tsx      Checkbox multi-select dropdown for the Mixtape Filters subgenre picker
+    TryCard.tsx             Try-it mode message card (end of tape, phones, empty library)
     tape3d/                 Procedural cassette: shapes.ts (mm layout + extrusions), textures.ts (LCD/shadow/grain canvases), TapeModel.tsx; genre tapes: artTemplate.ts (measures each artwork), genreShell.ts (shell cut to it), genreLooks.ts, stage.ts, stageLights.tsx
   dev/
     TapePreview.tsx         DEV ONLY `/?tape-preview` — loading screen held open with sample tracks, no sign-in
     AuthPreview.tsx         DEV ONLY `/?auth-preview` — the sign-in screen without signing out
     PlayerPreview.tsx       DEV ONLY `/?player-preview` — carousel + player with sample cassettes (8 genres), MusicKit stub
+    tryHooks.ts             DEV ONLY `window.__kassetteTry` — console handles for checking try-it mode (fetchDemoTapes, player, playQueueFrom, jumpToEnd…)
   assets/
     tapes/
       cassette-body-flat.webp       Flattened WebP body for Rock (cassette1 = default)
@@ -697,6 +704,18 @@ Spec: `docs/superpowers/specs/2026-11-27-genre-tapes-3d-design.md`. The 8 genre 
 - **Insert flight (`FlightTape3D`) — under the door:** the flight is drawn INSIDE the player's bay layer (in `.np-cassette-in-bay--3d`, z 2 — below the door 10, hinges 11, door shadow 9), exactly where the 2D FLIP ran; drawn in the carousel canvas (z 30) it sat ON TOP of the door. Its canvas covers the whole viewport from inside the CSS-scaled player (offsets / size / `setDpr` divided by the player scale, re-placed every flight frame). Hand-offs, via `lib/tapes3d` state: insert → the carousel sets `flight {cassette, from pose, t0}` and parks a copy at the lifted pose → the flight canvas draws its first frame (`flightShown`) → the parked copy goes (~1 frame overlap, same pose) → 300 ms flight (old FLIP timing + ease) → `landed` → `BayTape3D` draws one frame, shows, sets `bayVisible` → the flight canvas unmounts. Mounted warm (hidden, demand, selected tape) while the carousel is up; unmounted while a tape plays (frees its full-screen buffer). Safety timeouts: parked 0.6 s, bay 0.8 s after landing. Dev knobs: `window.__flightSlowmo = 10`, `window.__keepFlight = true`.
 - **Bay (`BayTape3D`):** canvas in the cassette's slot (`.np-cassette-in-bay--3d`, 354×220 player px — above the bay back, below the 2D reels / door / hinges). Mounted HIDDEN with the selected tape and `frameloop='demand'` before insert so it's warm (a cold canvas took ~0.6 s to show). `resize={{ offsetSize: true }}` — the player is CSS-scaled; measuring the scaled rect made R3F apply it as the CSS size and scale it twice. Reels follow playback incl. FF / rewind; packs wind with mixtape progress. No CSS FLIP in 3D mode; `BayBoundary` → 2D body.
 - **Perf (1440×900, DPR 2):** carousel ≈ 4.6 ms GPU + 1.7 ms JS per frame with 3 tapes on screen (~140k tris, ~480 draws). Chunks: CarouselTapes3D 5.6 KB, BayTape3D 2.2 KB (+ shared tape3d code), all warmed at boot; main bundle +1 KB gz.
+
+## Try-it Mode (no Apple Music account)
+Spec: `docs/superpowers/specs/2026-11-28-try-it-mode-design.md`; plan: `docs/superpowers/plans/2026-11-28-try-it-mode.md`. Visitors without Apple Music try the real app on 30 s previews of Apple's current top songs, then sign up.
+- **Entry:** "Try it without an account" under the Connect button (`AuthScreen` `onTry`), or the shareable `/?try` (skips the intro, survives reload). Sign-in wins: an authorized visitor opening `/?try` gets their library and the param is dropped. `App.startTryMode()` → `setPlayerMode('preview')`, `musicStore.tryMode`, `LoadingScreen variant="demo"` ("LOADING TODAY'S TOP SONGS").
+- **Tapes (`demoTapes.ts`):** `GET /v1/catalog/us/charts?types=songs&genre={id}&limit=50` with the developer token via plain `fetch` (no MusicKit). Rock 21, Hip-Hop 18, Electronic 7, Reggae 24, Classical 5, Folk 10 (Singer/Songwriter — no Folk chart), Jazz 11, Pop 14. Tracks: id = catalog id, `previewUrl` from the response (so `fetchPreviewUrls` answers them locally — no lookup, no `music.api`), `durationInMillis` 30 000, `"Music"` dropped from genreNames. A failed/empty chart is left out; none → demo error card (Retry / Connect). 10 s timeout. DEV: `?demo-fail=all|Pop,Jazz`.
+- **Player (`previewPlayer.ts`):** `getMusicKitInstance()` returns the `PreviewPlayer` in preview mode, so CassettePlayer, `playQueueFrom` and the queue logic run unchanged. Demo queue items live in a separate `previewItems` map (never in `rawItemCache`, so never in a library snapshot). It emits MusicKit's state numbers (`lib/playbackStates.ts`): play → loading → playing; pause/stop; waiting while buffering; `nowPlayingItemDidChange` when an item STARTS (not on setQueue — playedIds must stay empty until the first Play); auto-advance; `completed` at the window's end. **`setQueue` silently resets to stopped** (else the following play() saw a stale 'playing' and Next/Prev loaded a clip without playing it). A failed clip is skipped; a load token drops stale async work; a NotAllowedError play ends in `stopped` (never a latched Play button).
+- **Real tape effects:** the `<audio>` has `crossOrigin='anonymous'` (previews send ACAO: *). `prime()` — called synchronously in every transport click via `primePlayback()` — builds element → low-pass (`CUTOFF`) → speakers and element → analyser (fftSize 256, −90…−20 dB). `useAudioFilter` passes LO/MID/HI to it; `useVUMeter(isPlaying, getAnalyser)` draws 12 log bands from the real spectrum, and the dB gauge uses their average linearly (signed in keeps the simulation and sqrt boost). FF/rewind act on `getPlaybackElement()`.
+- **Sign-up path:** top-right "Get Apple Music" link + "Connect Apple Music" pill (`connectAppleMusic()` in appleMusic.ts — the shared centred-popup authorize flow; drops `?try` and reloads); an LCD "PREVIEW" tag (`TrackScreen` `tag`); at the tape's end (`completed` with no next, preview mode) `playerStore.tapeEnded` shows the `TryCard` "Hear full songs from your own library" (Connect / Get Apple Music / Keep listening).
+- **Phones:** `isPhone()` → a `TryCard` "Kassette is made for a bigger screen." (Copy link / Get Apple Music) instead of the demo. No phone layout yet.
+- **Connected, but no music:** zero cassettes after a signed-in load → `TryCard` "Your library has no music yet" (Try the demo tapes / Get Apple Music / Sign out); the library-error card also offers Try the demo tapes + Get Apple Music. A signed-in demo keeps the Sign out pill and no end card; `handleSignOut` switches back to MusicKit first (the preview player's unauthorize is a no-op). DEV: `?force-empty`, `?force-library-error`.
+- **Analysis:** same passes on the ~400 demo tracks, cached in the same IndexedDB under catalog ids (a returning visitor's filters unlock at once).
+- **Not covered by automated checks:** desktop Safari autoplay/Web Audio (the in-app browser grants autoplay), and MusicKit's script blocked (DevTools request blocking of `js-cdn.music.apple.com`).
 
 ## Phases
 - **Phase 1** ✅ — Auth, genre cassettes, player controls, queue, VU meter, tape filter, SFX
