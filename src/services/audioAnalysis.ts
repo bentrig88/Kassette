@@ -7,7 +7,7 @@
  * bpm           — RhythmExtractor2013 (multifeature or degara), clamped to 50–200
  * bpmConfidence — RhythmExtractor2013 confidence rescaled to 0–1 (raw 0–5.32)
  * Raw components (loudness, onsetRate, dynamicComplexity, centroidHz,
- * modeScore, danceability) are stored per track; the Energy/Mood slider
+ * modeScore, danceability, spectralFlux) are stored per track; the Energy/Mood slider
  * values are composed from library percentiles in featureNormalize.ts, so
  * blend weights can be re-tuned without re-analysis.
  *
@@ -18,6 +18,7 @@ import Essentia from 'essentia.js/dist/essentia.js-core.es.js'
 import { EssentiaWASM } from 'essentia.js/dist/essentia-wasm.es.js'
 import { FEATURE_SCHEMA, recordMethod, recordSchema } from './featureCache'
 import type { TrackFeatures } from './featureCache'
+import { spectralFlux } from './spectralFlux'
 
 // RhythmExtractor2013 'multifeature' confidence is on a 0–5.32 scale.
 const CONFIDENCE_MAX = 5.32
@@ -47,7 +48,9 @@ export type RhythmMethod = 'multifeature' | 'degara'
 // introduced (see FEATURE_SCHEMA). A full analysis runs every step; topping up
 // an older record runs only the steps after its schema.
 type SchemaStep = (essentia: Essentia, data: Float32Array, sampleRate: number) => Partial<TrackFeatures>
-const SCHEMA_STEPS: Record<number, SchemaStep> = {}
+const SCHEMA_STEPS: Record<number, SchemaStep> = {
+  2: (_essentia, data) => ({ spectralFlux: spectralFlux(data) }),
+}
 
 function runSchemaSteps(essentia: Essentia, data: Float32Array, sampleRate: number, fromSchema: number): Partial<TrackFeatures> {
   const out: Partial<TrackFeatures> = {}

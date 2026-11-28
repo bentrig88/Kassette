@@ -20,6 +20,7 @@ export interface TrackFeatures {
   centroidHz: number        // SpectralCentroidTime — brightness
   modeScore: number         // 0–1: major → 0.5+0.5·strength, minor → 0.5−0.5·strength
   danceability: number      // Danceability — groove/pulse strength
+  spectralFlux?: number     // schema ≥ 2: level-independent spectral flux (spectralFlux.ts) — "busy-ness"
   analyzedAt: number
   // Tombstone: the track can't be analyzed (no catalog entry / no preview
   // clip). Cached so it is excluded from analysis retries, normalizer
@@ -55,8 +56,9 @@ export function makeTombstone(id: string, reason: UnanalyzableReason): TrackFeat
  * distribution.
  *   1 — bpm, loudness, onsetRate, dynamicComplexity, centroidHz, modeScore,
  *       danceability (cache v8)
+ *   2 — + spectralFlux
  */
-export const FEATURE_SCHEMA = 1
+export const FEATURE_SCHEMA = 2
 
 /** The schema a record was written with (records from cache v8 carry none: 1). */
 export function recordSchema(f: TrackFeatures): number {
