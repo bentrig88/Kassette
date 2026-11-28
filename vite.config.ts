@@ -42,6 +42,11 @@ function devTokenRoute(env: Record<string, string>): Plugin {
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => ({
   plugins: [react(), devTokenRoute(loadEnv(mode, process.cwd(), ''))],
+  server: {
+    // Vite's defaults plus the MusicKit private key (*.p8): the dev server
+    // otherwise serves any file in the project, and every token's `kid` names it.
+    fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '*.p8'] },
+  },
   resolve: {
     alias: {
       'lottie-web': 'lottie-web/build/player/lottie_light.min.js',

@@ -164,4 +164,13 @@ await check('html is not a token', () => {
   assert.equal(isUsableToken(fakeToken('this is not json at all'), NOW), false)
 })
 
+await check('locked to another site', () => {
+  const locked = mintDeveloperToken(CONFIG, NOW, ['https://kassette.example.app']).token
+  // Opened on an address the lock doesn't list → not usable, so the fallback takes over.
+  assert.equal(isUsableToken(locked, NOW, 'https://kassette-other.vercel.app'), false)
+  assert.equal(isUsableToken(locked, NOW, 'https://kassette.example.app'), true)
+  // No origin claim (dev tokens, the baked token) → fine anywhere.
+  assert.equal(isUsableToken(mintDeveloperToken(CONFIG, NOW).token, NOW, 'http://localhost:5174'), true)
+})
+
 console.log(`ok ${count} checks`)

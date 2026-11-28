@@ -22,7 +22,11 @@ function devFailMode(): 'error' | 'hang' | null {
 async function fetchServerToken(): Promise<string | null> {
   const fail = devFailMode()
   if (fail === 'error') return null
-  const signal = AbortSignal.timeout(TOKEN_FETCH_TIMEOUT_MS)
+  // A plain controller + timer rather than AbortSignal.timeout (Safari < 16
+  // lacks it, and a throw here would skip the fallback).
+  const controller = new AbortController()
+  const { signal } = controller
+  const timer = setTimeout(() => controller.abort(), TOKEN_FETCH_TIMEOUT_MS)
   try {
     if (fail === 'hang') {
       // A request that never answers: only the timeout ends it.
@@ -32,9 +36,11 @@ async function fetchServerToken(): Promise<string | null> {
     if (!res.ok) return null
     const body: unknown = await res.json()
     const token = (body as { token?: unknown } | null)?.token
-    return isUsableToken(token, Date.now()) ? token : null
+    return isUsableToken(token, Date.now(), window.location.origin) ? token : null
   } catch {
     return null
+  } finally {
+    clearTimeout(timer)
   }
 }
 
