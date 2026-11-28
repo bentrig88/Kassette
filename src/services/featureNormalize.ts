@@ -7,12 +7,16 @@
  * are composed as weighted blends of percentiles, re-ranked into percentiles:
  *
  *   pace   = P(bpm)
- *   energy = R(0.45·P(loudness) + 0.30·P(onsetRate) − 0.25·P(dynamicComplexity))
+ *   energy = R(0.45·P(loudness) + 0.30·P(spectralFlux) − 0.25·P(dynamicComplexity))
  *   mood   = R(0.55·P(modeScore) + 0.25·P(danceability) + 0.20·P(centroidHz))
  *
  * (R = percentile among all tracks' blends.) Blending percentiles (not raw
  * values) keeps units comparable, and because the blend happens here — not in
  * the analysis worker — the weights can be re-tuned without re-analyzing.
+ *
+ * A record from an older schema that lacks a component (no spectralFlux yet,
+ * until the analysis passes top it up) uses its FALLBACK component's
+ * percentile in that slot (onsetRate), i.e. the pre-flux Energy formula.
  */
 import type { TrackFeatures } from './featureCache'
 
@@ -35,7 +39,11 @@ export interface FeatureNormalizer {
 // energy. With a + sign it put O Fortuna and Ride of the Valkyries at the very
 // bottom; on 52 labelled clips Energy AUC went 0.75 → 0.86 with the sign flipped
 // (0.84 with DC dropped). See docs/audits/2026-11-27-mixtape-filters-audit.md A1.
-export const ENERGY_WEIGHTS = { loudness: 0.45, onsetRate: 0.3, dynamicComplexity: -0.25 } as const
+//
+// Spectral flux replaced onset rate in the busy-ness slot: it is level-
+// independent and the strongest single Energy signal measured (AUC 0.93 vs
+// 0.79); Energy AUC went 0.86 → 0.90 on the same clips (audit A5, Batch 4).
+export const ENERGY_WEIGHTS = { loudness: 0.45, spectralFlux: 0.3, dynamicComplexity: -0.25 } as const
 // Mood leans on major/minor mode, the one stored signal that separates happy
 // from sad once energy is taken out: comparing 12 happy-but-calm with 8
 // sad-but-intense clips, mode scored AUC 0.80, while brightness (formerly 45%)
@@ -44,8 +52,12 @@ export const ENERGY_WEIGHTS = { loudness: 0.45, onsetRate: 0.3, dynamicComplexit
 // slider); these: 0.77 and 0.19. See the audit, A2.
 export const MOOD_WEIGHTS = { modeScore: 0.55, danceability: 0.25, centroidHz: 0.2 } as const
 
-const COMPONENTS = ['bpm', 'loudness', 'onsetRate', 'dynamicComplexity', 'centroidHz', 'modeScore', 'danceability'] as const
+const COMPONENTS = ['bpm', 'loudness', 'onsetRate', 'dynamicComplexity', 'centroidHz', 'modeScore', 'danceability', 'spectralFlux'] as const
 type Component = (typeof COMPONENTS)[number]
+
+// Optional components (added by a later schema) → the stored component whose
+// percentile stands in for them on records that don't have them yet.
+const FALLBACK: Partial<Record<Component, Component>> = { spectralFlux: 'onsetRate' }
 
 /** Number of entries in ascending-sorted `sorted` that are < v (strict) or ≤ v. */
 function countBelow(sorted: Float64Array, v: number, orEqual: boolean): number {
@@ -78,17 +90,26 @@ type WeightList = readonly (readonly [Component, number])[]
 const ENERGY_LIST = Object.entries(ENERGY_WEIGHTS) as unknown as WeightList
 const MOOD_LIST = Object.entries(MOOD_WEIGHTS) as unknown as WeightList
 
+/** A track's percentile for component `c`, or its fallback's when it lacks `c`. */
+function componentRank(sorted: Record<Component, Float64Array>, f: TrackFeatures, c: Component): number {
+  const v = f[c]
+  if (v !== undefined) return rank(sorted[c], v)
+  const fb = FALLBACK[c]
+  return fb ? rank(sorted[fb], f[fb] as number) : 50
+}
+
 /** Weighted sum of one track's component percentiles (same summation order as blendAll). */
 function blend(list: WeightList, sorted: Record<Component, Float64Array>, f: TrackFeatures): number {
   let s = 0
-  for (let k = 0; k < list.length; k++) s += list[k][1] * rank(sorted[list[k][0]], f[list[k][0]])
+  for (let k = 0; k < list.length; k++) s += list[k][1] * componentRank(sorted, f, list[k][0])
   return s
 }
 
 /**
  * rank() of every entry of `values` (whose sorted copy is `sorted`) in one
  * scan of the tie blocks instead of n binary searches — same arithmetic, so
- * the results are identical to rank().
+ * the results are identical to rank(). Missing values (NaN, left out of
+ * `sorted`) come back as NaN.
  */
 function rankAll(sorted: Float64Array, values: Float64Array): Float64Array {
   const n = sorted.length
@@ -99,8 +120,8 @@ function rankAll(sorted: Float64Array, values: Float64Array): Float64Array {
     midRank.set(sorted[a], n <= 1 ? 50 : ((a + b) / 2 / n) * 100)
     a = b
   }
-  const out = new Float64Array(n)
-  for (let i = 0; i < n; i++) out[i] = midRank.get(values[i])!
+  const out = new Float64Array(values.length)
+  for (let i = 0; i < values.length; i++) out[i] = midRank.get(values[i]) ?? NaN
   return out
 }
 
@@ -110,7 +131,12 @@ function blendAll(list: WeightList, sorted: Record<Component, Float64Array>, val
   for (let k = 0; k < list.length; k++) {
     const [c, w] = list[k]
     const ranks = rankAll(sorted[c], values[c])
-    for (let i = 0; i < n; i++) out[i] += w * ranks[i]
+    const fb = FALLBACK[c]
+    const fbRanks = fb && sorted[c].length < n ? rankAll(sorted[fb], values[fb]) : null
+    for (let i = 0; i < n; i++) {
+      const r = ranks[i]
+      out[i] += w * (r === r ? r : fbRanks ? fbRanks[i] : 50) // r !== r: NaN, component missing
+    }
   }
   return out
 }
@@ -143,11 +169,12 @@ function buildNormalizerFrom(features: Iterable<TrackFeatures>): FeatureNormaliz
   let i = 0
   for (const f of list) {
     if (f.unanalyzable) continue
-    for (const c of COMPONENTS) values[c][i] = f[c]
+    for (const c of COMPONENTS) values[c][i] = f[c] ?? NaN // NaN: an optional component this record lacks
     i++
   }
+  // Each component's distribution holds only the records that have it.
   const sorted = {} as Record<Component, Float64Array>
-  for (const c of COMPONENTS) sorted[c] = values[c].slice().sort()
+  for (const c of COMPONENTS) sorted[c] = values[c].filter((v) => v === v).sort()
 
   const energyBlends = blendAll(ENERGY_LIST, sorted, values, n).sort()
   const moodBlends = blendAll(MOOD_LIST, sorted, values, n).sort()
