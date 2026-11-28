@@ -416,6 +416,29 @@ input[type='range'] {
 }
 .auth-button:disabled { opacity: 0.6; cursor: default; }
 
+/* Try-it mode entry: a quiet text button under "Connect with Apple Music" */
+.auth-try-button {
+  align-self: flex-start;
+  margin-top: clamp(0.4rem, 1.2vh, 0.9rem);
+  padding: 0.3em 0;
+  background: none;
+  border: none;
+  color: #fff;
+  opacity: 0.85;
+  font-family: 'Afacad', sans-serif;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  font-size: clamp(0.72rem, 1.05vw, 1.1rem);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.25em;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+.auth-try-button:hover:not(:disabled) { opacity: 1; text-decoration-thickness: 2px; }
+.auth-try-button:disabled { opacity: 0.5; cursor: default; }
+
 .auth-error {
   margin: 0;
   color: #2f0004;
@@ -553,6 +576,40 @@ input[type='range'] {
   top: 1.25rem;
   right: 1.5rem;
   z-index: 40;
+}
+
+/* Try-it mode: "Get Apple Music" link + "Connect Apple Music" pill, same corner */
+.try-top-controls {
+  position: fixed;
+  top: 1.25rem;
+  right: 1.5rem;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 1.1rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.try-getam-link {
+  font-family: 'Afacad', sans-serif;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 0.95rem;
+  color: #fff;
+  opacity: 0.8;
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+  transition: opacity 0.15s ease;
+}
+.try-getam-link:hover { opacity: 1; }
+.try-connect-error {
+  flex-basis: 100%;
+  margin: 0;
+  text-align: right;
+  font-family: 'Afacad', sans-serif;
+  font-size: 0.9rem;
+  color: #fff;
 }
 
 .app-main {

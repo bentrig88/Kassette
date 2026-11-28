@@ -102,6 +102,47 @@ export async function authorize(): Promise<void> {
   await music.authorize()
 }
 
+/**
+ * The "Connect with Apple Music" flow, shared by the sign-in screen and
+ * try-it mode: Apple's authorization popup (centred), then a reload.
+ * MusicKit's api pipeline doesn't attach the user token to library requests
+ * in the session where the user just authorized, so the reload restores the
+ * session via the known-good path. Drops `?try` first, so the reload opens
+ * the signed-in app. Throws when authorization fails or is cancelled.
+ */
+export async function connectAppleMusic(): Promise<void> {
+  // MusicKit opens its auth window via window.open(); we don't call it
+  // ourselves, so to center that popup we temporarily wrap window.open and
+  // inject centered left/top (preserving MusicKit's requested width/height).
+  const originalOpen = window.open.bind(window)
+  window.open = ((url?: string | URL, target?: string, features?: string) => {
+    const num = (key: string, fallback: number) => {
+      const m = features?.match(new RegExp(`${key}\\s*=\\s*(\\d+)`))
+      return m ? parseInt(m[1], 10) : fallback
+    }
+    const w = num('width', 500)
+    const h = num('height', 700)
+    const baseLeft = window.screenLeft ?? window.screenX
+    const baseTop = window.screenTop ?? window.screenY
+    const vw = window.innerWidth || document.documentElement.clientWidth || screen.width
+    const vh = window.innerHeight || document.documentElement.clientHeight || screen.height
+    const left = Math.round(baseLeft + (vw - w) / 2)
+    const top = Math.round(baseTop + (vh - h) / 2)
+    const centered = `${features ? features + ',' : ''}width=${w},height=${h},left=${left},top=${top}`
+    return originalOpen(url as string, target ?? '_blank', centered)
+  }) as typeof window.open
+  try {
+    await configureMusicKit()
+    await authorize()
+  } finally {
+    window.open = originalOpen
+  }
+  const url = new URL(window.location.href)
+  url.searchParams.delete('try')
+  window.history.replaceState(null, '', url)
+  window.location.reload()
+}
+
 export async function unauthorize(): Promise<void> {
   const music = MusicKit.getInstance()
   await music.unauthorize()

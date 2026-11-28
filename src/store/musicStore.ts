@@ -9,6 +9,8 @@ interface MusicState {
   allTracks: Track[]
   selectedCassetteIndex: number
   error: string | null
+  /** Try-it mode: demo tapes of chart previews, played by the preview player. */
+  tryMode: boolean
 
   setAuthenticated: (value: boolean) => void
   setLoading: (value: boolean) => void
@@ -17,6 +19,7 @@ interface MusicState {
   setAllTracks: (tracks: Track[]) => void
   setSelectedIndex: (index: number) => void
   setError: (error: string | null) => void
+  setTryMode: (value: boolean) => void
 }
 
 export const useMusicStore = create<MusicState>((set) => ({
@@ -27,6 +30,7 @@ export const useMusicStore = create<MusicState>((set) => ({
   allTracks: [],
   selectedCassetteIndex: 0,
   error: null,
+  tryMode: false,
 
   setAuthenticated: (value) => set({ isAuthenticated: value }),
   setLoading: (value) => set({ isLoading: value }),
@@ -35,6 +39,7 @@ export const useMusicStore = create<MusicState>((set) => ({
   setAllTracks: (tracks) => set({ allTracks: tracks }),
   setSelectedIndex: (index) => set({ selectedCassetteIndex: index }),
   setError: (error) => set({ error }),
+  setTryMode: (value) => set({ tryMode: value }),
 }))
 
 // Selector helpers

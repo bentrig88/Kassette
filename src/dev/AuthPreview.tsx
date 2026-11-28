@@ -15,7 +15,7 @@ export function AuthPreview() {
   const { vals, set } = useVhsParams()
   return (
     <>
-      <AuthScreen vhs={vals} />
+      <AuthScreen vhs={vals} onTry={() => {}} />
       <VhsOverlay animate />
       <VhsDebug vals={vals} onChange={set} />
     </>

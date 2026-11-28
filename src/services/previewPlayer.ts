@@ -70,6 +70,10 @@ export class PreviewPlayer implements MusicKit.MusicKitInstance {
   async setQueue(options: MusicKit.QueueOptions): Promise<MusicKit.Queue> {
     this.token++
     this.element.pause()
+    // A new queue starts from stopped, so the play() that follows (Next / Prev /
+    // window re-sync while playing or paused) starts its first item. Silent: the
+    // deck then sees loading → playing, never a stopped flicker in between.
+    this.playbackState = S.stopped
     const items = (options.items ?? []) as MusicKit.MediaItem[]
     this.queue = { items, position: 0, length: items.length }
     this.announced = -1

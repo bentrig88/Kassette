@@ -1,6 +1,6 @@
 import { Component, Suspense, lazy, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { configureMusicKit, authorize } from '../services/appleMusic'
+import { connectAppleMusic } from '../services/appleMusic'
 import { HeroMirror } from './HeroMirror'
 // import authBg from '../assets/auth/auth-background.webp'
 import authRedBack from '../assets/auth/auth-red-back.svg'
@@ -20,7 +20,7 @@ class HeroBoundary extends Component<{ children: ReactNode }, { failed: boolean 
   render() { return this.state.failed ? null : this.props.children }
 }
 
-export function AuthScreen({ vhs }: { vhs: Record<string, number> }) {
+export function AuthScreen({ vhs, onTry }: { vhs: Record<string, number>; onTry: () => void }) {
   // The photo stays mounted underneath until the 3D hero has drawn (and for
   // good if WebGL / the chunk fails — see HeroBoundary).
   const [show3d, setShow3d] = useState(false)
@@ -93,38 +93,11 @@ export function AuthScreen({ vhs }: { vhs: Record<string, number> }) {
   async function handleConnect() {
     setConnecting(true)
     setError(null)
-    // MusicKit opens its auth window via window.open(); we don't call it
-    // ourselves, so to center that popup we temporarily wrap window.open and
-    // inject centered left/top (preserving MusicKit's requested width/height).
-    const originalOpen = window.open.bind(window)
-    window.open = ((url?: string | URL, target?: string, features?: string) => {
-      const num = (key: string, fallback: number) => {
-        const m = features?.match(new RegExp(`${key}\\s*=\\s*(\\d+)`))
-        return m ? parseInt(m[1], 10) : fallback
-      }
-      const w = num('width', 500)
-      const h = num('height', 700)
-      const baseLeft = window.screenLeft ?? window.screenX
-      const baseTop = window.screenTop ?? window.screenY
-      const vw = window.innerWidth || document.documentElement.clientWidth || screen.width
-      const vh = window.innerHeight || document.documentElement.clientHeight || screen.height
-      const left = Math.round(baseLeft + (vw - w) / 2)
-      const top = Math.round(baseTop + (vh - h) / 2)
-      const centered = `${features ? features + ',' : ''}width=${w},height=${h},left=${left},top=${top}`
-      return originalOpen(url as string, target ?? '_blank', centered)
-    }) as typeof window.open
     try {
-      await configureMusicKit()
-      await authorize()
-      // MusicKit's api pipeline doesn't attach the user token to library
-      // requests in the session where the user just authorized — reload so the
-      // app restores via the known-good path (see the auth-fix note in git log).
-      window.location.reload()
+      await connectAppleMusic() // reloads on success
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Connection failed')
       setConnecting(false)
-    } finally {
-      window.open = originalOpen
     }
   }
 
@@ -175,6 +148,9 @@ export function AuthScreen({ vhs }: { vhs: Record<string, number> }) {
                 Music
               </>
             )}
+          </button>
+          <button className="auth-try-button" onClick={onTry} disabled={connecting}>
+            Try it without an account
           </button>
           {error && <p className="auth-error">{error}</p>}
         </div>

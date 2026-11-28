@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { Track } from './types/music'
 import { useMusicStore } from './store/musicStore'
 import { usePlayerStore } from './store/playerStore'
@@ -10,7 +10,11 @@ import {
   getMusicKitInstance,
   getRawItemEntries,
   restoreRawItems,
+  setPlayerMode,
+  registerPreviewItems,
+  connectAppleMusic,
 } from './services/appleMusic'
+import { fetchDemoTapes, GET_APPLE_MUSIC_URL } from './services/demoTapes'
 import { loadLibrarySnapshot, saveLibrarySnapshot, clearLibrarySnapshot } from './services/libraryCache'
 import { backgroundForGenre } from './assets/background/genreBackgrounds'
 import { loadSessionFeatures } from './services/featureCache'
@@ -39,6 +43,19 @@ function usePlayerScale() {
   }, [])
 }
 
+/** `?try` in the URL: open straight into try-it mode (and stay there on reload). */
+function hasTryParam(): boolean {
+  return new URLSearchParams(window.location.search).has('try')
+}
+
+function setTryParam(on: boolean): void {
+  const url = new URL(window.location.href)
+  if (on) url.searchParams.set('try', '')
+  else url.searchParams.delete('try')
+  // `?try=` reads better as `?try`.
+  window.history.replaceState(null, '', url.toString().replace(/([?&])try=(?=&|$)/, '$1try'))
+}
+
 export default function App() {
   usePlayerScale()
   const isAuthenticated = useMusicStore((s) => s.isAuthenticated)
@@ -53,13 +70,56 @@ export default function App() {
   const allTracks = useMusicStore((s) => s.allTracks)
   const setError = useMusicStore((s) => s.setError)
   const cassettes = useMusicStore((s) => s.cassettes)
+  const tryMode = useMusicStore((s) => s.tryMode)
+  const setTryMode = useMusicStore((s) => s.setTryMode)
   const { vals: vhsVals, set: setVhs } = useVhsParams()
-  const [introDone, setIntroDone] = useState(false)
+  // A `?try` link skips the intro loader: the visitor came for the demo.
+  const [introDone, setIntroDone] = useState(hasTryParam)
+  const [demoError, setDemoError] = useState(false)
+  const [connecting, setConnecting] = useState(false)
+  const [connectError, setConnectError] = useState(false)
   const [loadingComplete, setLoadingComplete] = useState(false)
   const [tracksSoFar, setTracksSoFar] = useState<Track[]>([])
 
   useBackgroundAnalysis(allTracks)
   const bulkAddFeatures = usePlayerStore((s) => s.bulkAddFeatures)
+
+  // Try-it mode: demo tapes from Apple's genre charts, played as 30 s
+  // previews by the preview player (no account, no MusicKit at runtime).
+  const startTryMode = useCallback(async () => {
+    const signedIn = useMusicStore.getState().isAuthenticated
+    setPlayerMode('preview')
+    setTryMode(true)
+    setDemoError(false)
+    setError(null)
+    setLoadingComplete(false)
+    setLoading(true)
+    setLoadingProgress(0)
+    if (!signedIn) setTryParam(true)
+    try {
+      const { cassettes, tracks } = await fetchDemoTapes()
+      registerPreviewItems(tracks)
+      setCassettes(cassettes)
+      setAllTracks(tracks)
+      setTracksSoFar(tracks)
+      setLoadingProgress(100)
+    } catch {
+      setDemoError(true)
+    } finally {
+      setLoading(false)
+    }
+  }, [setTryMode, setError, setLoading, setLoadingProgress, setCassettes, setAllTracks])
+
+  const handleConnect = async () => {
+    setConnecting(true)
+    setConnectError(false)
+    try {
+      await connectAppleMusic() // reloads on success
+    } catch {
+      setConnectError(true)
+      setConnecting(false)
+    }
+  }
 
   // On mount: try to restore existing MusicKit session + load cached audio features
   useEffect(() => {
@@ -67,11 +127,15 @@ export default function App() {
       try {
         await configureMusicKit()
         if (isAuthorized()) {
+          // Sign-in wins over `?try`: a connected visitor gets their own library.
           setAuthenticated(true)
+          if (hasTryParam()) setTryParam(false)
+          return
         }
       } catch {
-        // No token configured yet — user will see auth screen
+        // No token configured, or MusicKit's script didn't load — signed out.
       }
+      if (hasTryParam()) startTryMode()
     }
     tryRestore()
 
@@ -85,7 +149,7 @@ export default function App() {
       }
       if (retried > 0) console.log(`[Kassette] Retrying ${retried} stale "no preview" tombstones`)
     }).catch(() => {/* IndexedDB not available */})
-  }, [setAuthenticated, bulkAddFeatures])
+  }, [setAuthenticated, bulkAddFeatures, startTryMode])
 
   // When authenticated, load library
   useEffect(() => {
@@ -160,13 +224,27 @@ export default function App() {
     setTracksSoFar([])
   }
 
+  const inApp = isAuthenticated || tryMode
   let screen
-  if (!isAuthenticated) {
+  if (!inApp) {
     screen = (
       <>
-        <AuthScreen vhs={vhsVals} />
+        <AuthScreen vhs={vhsVals} onTry={startTryMode} />
         {!introDone && <AuthIntro onDone={() => setIntroDone(true)} />}
       </>
+    )
+  } else if (tryMode && demoError) {
+    screen = (
+      <div className="loading-screen">
+        <div className="loading-card">
+          <div className="loading-title">Couldn't load the demo tapes</div>
+          <p style={{ marginBottom: '1rem' }}>Apple's charts didn't answer. Check your connection and try again.</p>
+          <button className="auth-button" onClick={startTryMode}>Retry</button>
+          {!isAuthenticated && (
+            <button className="auth-button" onClick={handleConnect} disabled={connecting}>Connect Apple Music</button>
+          )}
+        </div>
+      </div>
     )
   } else if (error) {
     screen = (
@@ -191,12 +269,24 @@ export default function App() {
       <>
         <SceneBackground />
         <div className="app">
-          <button
-            className="signout-btn signout-btn--floating"
-            onClick={handleSignOut}
-          >
-            Sign out
-          </button>
+          {tryMode && !isAuthenticated ? (
+            <div className="try-top-controls">
+              <a className="try-getam-link" href={GET_APPLE_MUSIC_URL} target="_blank" rel="noopener">
+                Get Apple Music
+              </a>
+              <button className="signout-btn" onClick={handleConnect} disabled={connecting}>
+                Connect Apple Music
+              </button>
+              {connectError && <p className="try-connect-error">Couldn't connect. Try again.</p>}
+            </div>
+          ) : (
+            <button
+              className="signout-btn signout-btn--floating"
+              onClick={handleSignOut}
+            >
+              Sign out
+            </button>
+          )}
 
           <div className="app-main">
             <CassetteCarousel />
@@ -236,8 +326,9 @@ export default function App() {
   return (
     <>
       {screen}
-      {isAuthenticated && !error && !loadingComplete && (
+      {inApp && !error && !demoError && !loadingComplete && (
         <LoadingScreen
+          variant={tryMode ? 'demo' : 'library'}
           libraryProgress={loadingProgress}
           libraryDone={!isLoading && loadingProgress >= 100}
           tracksPool={tracksSoFar}
@@ -247,7 +338,7 @@ export default function App() {
       )}
       {/* VHS overlay + tuning panel — on top of every screen, click-through.
           Animated only on the auth state; static on loading + player screens. */}
-      <VhsOverlay animate={!isAuthenticated} />
+      <VhsOverlay animate={!inApp} />
       <VhsDebug vals={vhsVals} onChange={setVhs} />
     </>
   )
