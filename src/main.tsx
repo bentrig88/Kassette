@@ -21,7 +21,7 @@ void import('./components/BayTape3D')
 void import('./components/FlightTape3D')
 
 // DEV ONLY: `window.__kassetteTry` console handles for checking try-it mode.
-if (import.meta.env.DEV) void import('./dev/tryHooks')
+if (import.meta.env.DEV) { void import('./dev/tryHooks'); void import('./dev/tapeHooks') }
 
 const root = createRoot(document.getElementById('root')!)
 
