@@ -34,6 +34,8 @@ interface Props {
   /** Focused genre's tape-selection background (null until cassettes exist). */
   firstBackgroundUrl: string | null
   onComplete: () => void
+  /** 'demo' = try-it mode's chart tapes (different heading). */
+  variant?: 'library' | 'demo'
 }
 
 /** A random integer in [min, max]. Index-free, purely visual. */
@@ -41,7 +43,7 @@ function randInt(min: number, max: number) {
   return Math.floor(min + Math.random() * (max - min + 1))
 }
 
-export function LoadingScreen({ libraryProgress, libraryDone, tracksPool, firstBackgroundUrl, onComplete }: Props) {
+export function LoadingScreen({ libraryProgress, libraryDone, tracksPool, firstBackgroundUrl, onComplete, variant = 'library' }: Props) {
   const featuresMap = usePlayerStore((s) => s.featuresMap)
   const [phase, setPhase] = useState<'red' | 'concrete'>('red')
   const [exiting, setExiting] = useState(false)
@@ -157,7 +159,7 @@ export function LoadingScreen({ libraryProgress, libraryDone, tracksPool, firstB
 
       {/* Heading — fades in with the concrete phase. */}
       <div className="ls-heading" style={{ opacity: concrete ? 1 : 0 }}>
-        <div className="ls-heading-top">LOADING YOUR LIBRARY</div>
+        <div className="ls-heading-top">{variant === 'demo' ? "LOADING TODAY'S TOP SONGS" : 'LOADING YOUR LIBRARY'}</div>
         <div className="ls-heading-main">BUILDING YOUR KASSETTES</div>
       </div>
 

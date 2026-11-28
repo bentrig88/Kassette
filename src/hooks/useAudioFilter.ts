@@ -1,11 +1,8 @@
 import { useEffect, useRef } from 'react'
 import type { AudioQuality } from '../types/music'
-
-const CUTOFF: Record<AudioQuality, { frequency: number; Q: number }> = {
-  lo:  { frequency: 1800, Q: 2.0 },
-  mid: { frequency: 5500, Q: 1.2 },
-  hi:  { frequency: 20000, Q: 0.7 },
-}
+import { CUTOFF } from '../lib/tapeQuality'
+import { isPreviewMode } from '../services/appleMusic'
+import { getPreviewPlayer } from '../services/previewPlayer'
 
 interface Chain {
   context: AudioContext
@@ -52,6 +49,11 @@ export function useAudioFilter(quality: AudioQuality, isPlaying: boolean) {
   // it without re-running (and rebuilding the chain) on every quality change.
   useEffect(() => { qualityRef.current = quality }, [quality])
 
+  // Try-it mode: the preview player owns its Web Audio graph — pass the quality on.
+  useEffect(() => {
+    if (isPreviewMode()) getPreviewPlayer().setQuality(quality)
+  }, [quality])
+
   // Keep the filter frequency in sync whenever quality changes
   useEffect(() => {
     if (!chainRef.current) return
@@ -64,7 +66,7 @@ export function useAudioFilter(quality: AudioQuality, isPlaying: boolean) {
   // Only runs when isPlaying becomes true and no chain exists yet.
   // We retry each time isPlaying transitions (never permanently block).
   useEffect(() => {
-    if (!isPlaying) return
+    if (!isPlaying || isPreviewMode()) return // try-it mode has its own graph
     if (chainRef.current) {
       // Chain exists — just make sure the context is running
       if (chainRef.current.context.state === 'suspended') {

@@ -35,7 +35,10 @@ interface PlayerState {
   // track boundary, which re-issues the window from the fresh queue; cleared
   // by every playQueueFrom (any manual window sync makes it moot).
   queueDirty: boolean
+  /** Try-it mode: the inserted demo tape played to its end (sign-up card). */
+  tapeEnded: boolean
   setQueueDirty: (dirty: boolean) => void
+  setTapeEnded: (ended: boolean) => void
 
   // Ids of tracks that have actually started playing since the tape was
   // inserted (filled on nowPlayingItemDidChange). Filter changes exclude them
@@ -83,7 +86,9 @@ export const usePlayerStore = create<PlayerState>()(persist((set) => ({
   setMatchBand: (band) => set({ matchBand: band }),
 
   queueDirty: false,
+  tapeEnded: false,
   setQueueDirty: (dirty) => set({ queueDirty: dirty }),
+  setTapeEnded: (ended) => set({ tapeEnded: ended }),
 
   playedIds: new Set<string>(),
   markPlayed: (id) => set((s) => (s.playedIds.has(id) ? {} : { playedIds: new Set(s.playedIds).add(id) })),
@@ -97,7 +102,7 @@ export const usePlayerStore = create<PlayerState>()(persist((set) => ({
   insertCassette: (cassette) =>
     set({
       currentCassette: cassette, isInserted: true, currentTrackIndex: 0, playbackState: 'stopped',
-      queuedTracks: [], baseQueue: [], queueDirty: false, playedIds: new Set<string>(),
+      queuedTracks: [], baseQueue: [], queueDirty: false, playedIds: new Set<string>(), tapeEnded: false,
       // filters are kept: a target applies to the next tape too.
     }),
 
@@ -105,7 +110,7 @@ export const usePlayerStore = create<PlayerState>()(persist((set) => ({
   setBaseQueue: (tracks) => set({ baseQueue: tracks }),
 
   ejectCassette: () =>
-    set({ currentCassette: null, queuedTracks: [], baseQueue: [], isInserted: false, playbackState: 'stopped', currentTime: 0, duration: 0, queueDirty: false, playedIds: new Set<string>() }),
+    set({ currentCassette: null, queuedTracks: [], baseQueue: [], isInserted: false, playbackState: 'stopped', currentTime: 0, duration: 0, queueDirty: false, playedIds: new Set<string>(), tapeEnded: false }),
 
   setPlaybackState: (state) => set({ playbackState: state }),
   setVolume: (volume) => set({ volume }),

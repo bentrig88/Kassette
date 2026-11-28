@@ -58,6 +58,8 @@ export interface Track {
   isrc?: string
   artworkUrl?: string
   genreNames: string[]
+  /** Try-it mode: the 30 s preview clip, known up front from the chart response. */
+  previewUrl?: string
 }
 
 export interface Cassette {

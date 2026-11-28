@@ -416,6 +416,29 @@ input[type='range'] {
 }
 .auth-button:disabled { opacity: 0.6; cursor: default; }
 
+/* Try-it mode entry: a quiet text button under "Connect with Apple Music" */
+.auth-try-button {
+  align-self: flex-start;
+  margin-top: clamp(0.4rem, 1.2vh, 0.9rem);
+  padding: 0.3em 0;
+  background: none;
+  border: none;
+  color: #fff;
+  opacity: 0.85;
+  font-family: 'Afacad', sans-serif;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  font-size: clamp(0.72rem, 1.05vw, 1.1rem);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.25em;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+.auth-try-button:hover:not(:disabled) { opacity: 1; text-decoration-thickness: 2px; }
+.auth-try-button:disabled { opacity: 0.5; cursor: default; }
+
 .auth-error {
   margin: 0;
   color: #2f0004;
@@ -553,6 +576,134 @@ input[type='range'] {
   top: 1.25rem;
   right: 1.5rem;
   z-index: 40;
+}
+
+/* Try-it mode: "Get Apple Music" link + "Connect Apple Music" pill, same corner */
+.try-top-controls {
+  position: fixed;
+  top: 1.25rem;
+  right: 1.5rem;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 1.1rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+/* "Get  Music": brand-red pill (Insert Tape's red), same size as the Connect pill */
+.try-getam-btn {
+  font-family: 'Afacad', sans-serif;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 1.05rem;
+  color: #fff;
+  text-decoration: none;
+  padding: 0.7rem 1.6rem;
+  border: 1px solid #E20025;
+  border-radius: 9999px;
+  background: #E20025;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+  transition: background 0.18s ease, transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.18s ease;
+}
+.try-getam-btn:hover {
+  background: #ff2a4c;
+  border-color: #ff2a4c;
+  transform: scale(1.06);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.25);
+}
+.try-getam-apple {
+  height: 0.82em;
+  width: auto;
+  display: inline-block;
+  vertical-align: -0.06em;
+  margin: 0 0.06em;
+}
+/* Try-it mode message card (end of tape, phones, empty library) */
+.try-card-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  background: rgba(0, 0, 0, 0.5);
+}
+.try-card {
+  position: relative;
+  max-width: 34rem;
+  width: 100%;
+  padding: 2.25rem 2.5rem 2rem;
+  border-radius: 36px;
+  /* Dark glass: the deck behind it is pale, so white-tinted glass read weakly */
+  background: rgba(18, 18, 18, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+  color: #fff;
+  font-family: 'Afacad', sans-serif;
+  text-align: center;
+}
+.try-card-title {
+  margin: 0 0 0.6rem;
+  font-weight: 700;
+  font-size: clamp(1.5rem, 3vw, 2.1rem);
+  line-height: 1.1;
+  text-transform: uppercase;
+}
+.try-card-body {
+  margin: 0 0 1.6rem;
+  font-size: 1.05rem;
+  line-height: 1.35;
+  opacity: 0.85;
+}
+.try-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  justify-content: center;
+}
+.try-card-btn {
+  padding: 0.7rem 1.5rem;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-family: 'Afacad', sans-serif;
+  font-weight: 600;
+  font-size: 1.05rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.18s ease, transform 0.18s ease;
+}
+.try-card-btn:hover { background: rgba(255, 255, 255, 0.24); transform: scale(1.04); }
+.try-card-btn--primary { background: #E20025; border-color: #E20025; font-weight: 700; }
+.try-card-btn--primary:hover { background: #ff2a4c; }
+.try-card-close {
+  position: absolute;
+  top: 0.9rem;
+  right: 1.1rem;
+  background: none;
+  border: none;
+  color: #fff;
+  opacity: 0.7;
+  font-size: 1.6rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.try-card-close:hover { opacity: 1; }
+
+.try-connect-error {
+  flex-basis: 100%;
+  margin: 0;
+  text-align: right;
+  font-family: 'Afacad', sans-serif;
+  font-size: 0.9rem;
+  color: #fff;
 }
 
 .app-main {
@@ -2232,6 +2383,15 @@ input[type='range'] {
   background: #fff;
   border-radius: 1px;
   transition: width 0.5s linear;
+}
+/* Try-it mode: "PREVIEW" beside NOW, so 0:30 tracks read as intended */
+.np-screen-tag {
+  margin-left: 5px;
+  padding: 0 3px;
+  border: 1px solid rgba(255,255,255,0.45);
+  border-radius: 2px;
+  color: rgba(255,255,255,0.75);
+  letter-spacing: 1px;
 }
 .np-screen-time {
   font-size: 8px;

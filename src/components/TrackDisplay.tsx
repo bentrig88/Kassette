@@ -2,6 +2,7 @@ import { memo } from 'react'
 import { usePlayerStore } from '../store/playerStore'
 import { getNormalizer, getTapeNormalizer, isFreeTempo } from '../services/featureNormalize'
 import { TrackScreen } from './TrackScreen'
+import { isPreviewMode } from '../services/appleMusic'
 import type { Track } from '../types/music'
 import type { TrackFeatures } from '../services/featureCache'
 
@@ -40,6 +41,7 @@ function TrackDisplayBase({ currentTrack, nextTrack, currentTime, duration, prog
         ? { bpm: isFreeTempo(currentFeatures) ? null : currentFeatures.bpm, nrg: currentNorm.energy, mood: currentNorm.mood }
         : null}
       nowMetaFallback={currentFeatures?.unanalyzable ? 'NO PREVIEW' : undefined}
+      tag={isPreviewMode() ? 'PREVIEW' : undefined}
       next={nextTrack ? { name: nextTrack.name, artistName: nextTrack.artistName } : null}
       nextMeta={nextFeatures && nextNorm
         ? { bpm: isFreeTempo(nextFeatures) ? null : nextFeatures.bpm, nrg: nextNorm.energy, mood: nextNorm.mood }

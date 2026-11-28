@@ -32,13 +32,15 @@ interface Props {
   nowMetaFallback?: string
   next: ScreenTrack | null
   nextMeta: ScreenMeta | null
+  /** Small label beside NOW (try-it mode: PREVIEW). */
+  tag?: string
 }
 
 /**
  * Presentational now/next LCD — the exact markup shared by CassettePlayer and
  * the loading-screen tape. No store access; all data comes in via props.
  */
-export function TrackScreen({ now, nowTime, nowDuration, nowProgress, nowMeta, nowMetaFallback, next, nextMeta }: Props) {
+export function TrackScreen({ now, nowTime, nowDuration, nowProgress, nowMeta, nowMetaFallback, next, nextMeta, tag }: Props) {
   return (
     <div className="np-screen">
       <div className="np-screen-inner">
@@ -74,7 +76,10 @@ export function TrackScreen({ now, nowTime, nowDuration, nowProgress, nowMeta, n
         {/* NOW column */}
         <div className="np-screen-col np-screen-col--now">
           <div className="np-screen-header">
-            <span className="np-screen-label">NOW</span>
+            <span className="np-screen-label">
+              NOW
+              {tag && <span className="np-screen-tag">{tag}</span>}
+            </span>
             {now && (
               <span className="np-screen-time">{formatTime(nowTime)} / {formatTime(nowDuration)}</span>
             )}
