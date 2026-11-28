@@ -32,3 +32,31 @@ export function beginAnalysis(id: string): boolean {
 export function endAnalysis(id: string): void {
   inFlight.delete(id)
 }
+
+// The active-tape pass holds this while it has tracks left; the background
+// pass waits for it before each track, so its lanes don't compete for the
+// network, decoding and workers while the inserted tape is still unanalyzed.
+let activeHolds = 0
+let idleWaiters: (() => void)[] = []
+
+/** Mark the active-tape pass busy. Call the returned function once, when it stops. */
+export function holdActive(): () => void {
+  activeHolds++
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    activeHolds--
+    if (activeHolds === 0) {
+      const waiters = idleWaiters
+      idleWaiters = []
+      for (const resolve of waiters) resolve()
+    }
+  }
+}
+
+/** Resolves when the active-tape pass has nothing left to analyze. */
+export function whenActiveIdle(): Promise<void> {
+  if (activeHolds === 0) return Promise.resolve()
+  return new Promise((resolve) => idleWaiters.push(resolve))
+}

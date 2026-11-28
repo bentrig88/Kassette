@@ -1,11 +1,11 @@
 import { useEffect, useRef } from 'react'
 import { usePlayerStore } from '../store/playerStore'
-import { fetchPreviewUrls } from '../services/appleMusic'
-import type { PreviewLookup } from '../services/appleMusic'
+import { useMusicStore } from '../store/musicStore'
 import { getAllKeys } from '../services/featureCache'
 import type { TrackFeatures } from '../services/featureCache'
-import { planAnalysis, runAnalysisJob } from '../lib/analysisJob'
-import { mapPool } from '../lib/mapPool'
+import { planAnalysis, runAnalysisJobs } from '../lib/analysisJob'
+import type { AnalysisJob } from '../lib/analysisJob'
+import { whenActiveIdle } from '../lib/analysisShared'
 import type { Track } from '../types/music'
 
 // How often buffered results are flushed into the store. Per-track store
@@ -16,6 +16,20 @@ const FLUSH_MS = 1000
 // How many preview clips to fetch + decode + analyze in parallel.
 const CONCURRENCY = 6
 
+/**
+ * Which jobs the next chunk should start with: the inserted tape's tracks, or
+ * with no tape in, the carousel's focused tape — so browsing to a tape gets it
+ * analyzed before you insert it.
+ */
+function favourCurrentTape(): ((job: AnalysisJob) => boolean) | null {
+  const inserted = usePlayerStore.getState().currentCassette
+  const { cassettes, selectedCassetteIndex } = useMusicStore.getState()
+  const tape = inserted ?? cassettes[selectedCassetteIndex]
+  if (!tape) return null
+  const ids = new Set(tape.tracks.map((t) => t.id))
+  return (job) => ids.has(job.track.id)
+}
+
 // Head start for the active cassette's analysis, counted from the FIRST run of
 // the session (a restart only waits for whatever is left of it).
 const START_DELAY_MS = 10_000
@@ -24,7 +38,8 @@ const START_DELAY_MS = 10_000
  * Analyzes ALL library tracks in the background using a bounded concurrency
  * pool. Runs after a 10s delay so the active cassette's analysis gets priority.
  * Already-cached tracks are skipped; records from an older analysis schema are
- * topped up after every unanalyzed track.
+ * topped up after every unanalyzed track. It works chunk by chunk, the current
+ * tape first, and pauses while the active-tape pass has work.
  *
  * Restarts whenever the track list changes — e.g. the cached library snapshot
  * is replaced by a revalidated one. (It used to run once per session behind a
@@ -68,21 +83,15 @@ export function useBackgroundAnalysis(tracks: Track[]) {
 
       console.log(`[Kassette] Background analysis: ${jobs.length} tracks to analyze`)
 
-      // Fetch preview URLs in chunks (cancellable between chunks)
-      const CHUNK = 300
-      const lookup: PreviewLookup = { urls: new Map(), answered: new Set() }
-      for (let i = 0; i < jobs.length; i += CHUNK) {
-        if (cancelled) return
-        const part = await fetchPreviewUrls(jobs.slice(i, i + CHUNK).map((j) => j.track))
-        for (const [id, url] of part.urls) lookup.urls.set(id, url)
-        for (const id of part.answered) lookup.answered.add(id)
-      }
-
-      await mapPool(jobs, CONCURRENCY, async (job) => {
-        // recheck: the active-tape pass may have covered it meanwhile.
-        const f = await runAnalysisJob(job, lookup, true)
-        if (f) queueFeature(f)
-      }, () => cancelled)
+      await runAnalysisJobs(jobs, {
+        priority: 'background',
+        concurrency: CONCURRENCY,
+        recheck: true, // the active-tape pass may have covered it meanwhile
+        shouldStop: () => cancelled,
+        onResult: queueFeature,
+        beforeEach: whenActiveIdle,
+        favour: favourCurrentTape,
+      })
 
       flush() // final partial batch
     }
