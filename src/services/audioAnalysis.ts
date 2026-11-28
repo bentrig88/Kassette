@@ -16,6 +16,7 @@
  */
 import Essentia from 'essentia.js/dist/essentia.js-core.es.js'
 import { EssentiaWASM } from 'essentia.js/dist/essentia-wasm.es.js'
+import { FEATURE_SCHEMA, recordMethod, recordSchema } from './featureCache'
 import type { TrackFeatures } from './featureCache'
 
 // RhythmExtractor2013 'multifeature' confidence is on a 0–5.32 scale.
@@ -42,6 +43,18 @@ const clamp01 = (x: number) => Math.min(1, Math.max(0, x))
 
 export type RhythmMethod = 'multifeature' | 'degara'
 
+// What each schema bump added: step N computes the components schema N
+// introduced (see FEATURE_SCHEMA). A full analysis runs every step; topping up
+// an older record runs only the steps after its schema.
+type SchemaStep = (essentia: Essentia, data: Float32Array, sampleRate: number) => Partial<TrackFeatures>
+const SCHEMA_STEPS: Record<number, SchemaStep> = {}
+
+function runSchemaSteps(essentia: Essentia, data: Float32Array, sampleRate: number, fromSchema: number): Partial<TrackFeatures> {
+  const out: Partial<TrackFeatures> = {}
+  for (let s = fromSchema + 1; s <= FEATURE_SCHEMA; s++) Object.assign(out, SCHEMA_STEPS[s]?.(essentia, data, sampleRate))
+  return out
+}
+
 /**
  * Analyzes raw mono 44.1 kHz PCM and returns raw BPM / energy / mood measurements.
  *
@@ -50,14 +63,26 @@ export type RhythmMethod = 'multifeature' | 'degara'
  * 'multifeature' (~1.83 s, returns a confidence) is kept for experiments: on
  * 36 known-tempo preview clips it was no more accurate (75% vs 72% exact BPM,
  * both ~17% octave errors) and its confidence didn't flag the octave errors.
+ *
+ * `prev`: an outdated record (isOutdated) to top up instead: only the
+ * components added since its schema are computed, everything else is kept.
  */
 export async function analyzePCM(
   id: string,
   data: Float32Array,
   sampleRate: number,
   method: RhythmMethod = 'degara',
+  prev?: TrackFeatures,
 ): Promise<TrackFeatures> {
   const essentia = await getEssentia()
+  if (prev && !prev.unanalyzable) {
+    return {
+      ...prev,
+      ...runSchemaSteps(essentia, data, sampleRate, recordSchema(prev)),
+      schema: FEATURE_SCHEMA,
+      method: recordMethod(prev),
+    }
+  }
   const signal = essentia.arrayToVector(data)
   try {
     // ── BPM + confidence ────────────────────────────────────────
@@ -89,8 +114,10 @@ export async function analyzePCM(
     const danceability = dance.danceability
 
     return {
-      id, bpm, bpmConfidence, loudness, onsetRate, dynamicComplexity,
-      centroidHz, modeScore, danceability, analyzedAt: Date.now(),
+      id, schema: FEATURE_SCHEMA, method, bpm, bpmConfidence, loudness, onsetRate,
+      dynamicComplexity, centroidHz, modeScore, danceability,
+      ...runSchemaSteps(essentia, data, sampleRate, 1),
+      analyzedAt: Date.now(),
     }
   } finally {
     signal.delete()

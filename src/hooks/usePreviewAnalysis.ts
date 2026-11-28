@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { usePlayerStore } from '../store/playerStore'
-import { fetchPreviewUrls, noPreviewReason } from '../services/appleMusic'
-import { analyzeAudioBuffer } from '../services/analysisClient'
-import { getAllKeys, setFeatures, makeTombstone } from '../services/featureCache'
-import { getSharedAudioContext, beginAnalysis, endAnalysis } from '../lib/analysisShared'
+import { fetchPreviewUrls } from '../services/appleMusic'
+import { getAllKeys } from '../services/featureCache'
+import { planAnalysis, runAnalysisJob } from '../lib/analysisJob'
 import { mapPool } from '../lib/mapPool'
 import type { Track } from '../types/music'
 
@@ -13,7 +12,8 @@ const CONCURRENCY = 6
 /**
  * Analyzes the active queue's tracks using their 30s Apple Music preview clips,
  * with a bounded concurrency pool. Runs as soon as a cassette is inserted.
- * Results are cached in IndexedDB so each track is only analyzed once.
+ * Results are cached in IndexedDB so each track is only analyzed once; records
+ * from an older analysis schema are topped up after the unanalyzed tracks.
  */
 export function usePreviewAnalysis(tracks: Track[]) {
   const addFeatures = usePlayerStore((s) => s.addFeatures)
@@ -34,47 +34,18 @@ export function usePreviewAnalysis(tracks: Track[]) {
     let cancelled = false
 
     async function run() {
-      // Skip tracks already in IndexedDB — one key read, not one get per
-      // track (the queue is now the whole tape, possibly thousands of tracks).
-      const have = await getAllKeys()
-      const uncached = queue.filter((t) => !have.has(t.id))
+      // Cached ids: one key read, not one get per track (the queue is the
+      // whole tape, possibly thousands of tracks).
+      const cached = await getAllKeys()
+      const jobs = planAnalysis(queue, cached, usePlayerStore.getState().featuresMap)
+      if (cancelled || jobs.length === 0) return
 
-      if (cancelled || uncached.length === 0) return
-
-      // Fetch preview URLs for uncached tracks
-      const lookup = await fetchPreviewUrls(uncached)
+      const lookup = await fetchPreviewUrls(jobs.map((j) => j.track))
       if (cancelled) return
 
-      const audioCtx = getSharedAudioContext()
-
-      await mapPool(uncached, CONCURRENCY, async (track) => {
-        const url = lookup.urls.get(track.id)
-        if (!url) {
-          // No catalog entry / no preview clip — tombstone it so it stops
-          // counting toward "N/M analyzed" and isn't retried (until its TTL).
-          // Only when the catalog ANSWERED: a failed lookup (offline, 429,
-          // expired token) stays retryable, like fetch/decode errors below.
-          const reason = noPreviewReason(track, lookup)
-          if (!reason) return
-          const tomb = makeTombstone(track.id, reason)
-          await setFeatures(tomb).catch(() => {})
-          addFeatures(tomb)
-          return
-        }
-        if (!beginAnalysis(track.id)) return   // another pass owns it
-        try {
-          const res = await fetch(url)
-          if (!res.ok) return
-          const arrayBuffer = await res.arrayBuffer()
-          const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer)
-          // degara, like the background pass: multifeature measured no more
-          // accurate at ~3× the cost, and one method keeps BPMs consistent (the
-          // two disagreed by an octave on ~10% of clips).
-          const features = await analyzeAudioBuffer(track.id, audioBuffer, 'degara')
-          await setFeatures(features)
-          addFeatures(features)
-        } catch {/* skip on CORS or decode error */}
-        finally { endAnalysis(track.id) }
+      await mapPool(jobs, CONCURRENCY, async (job) => {
+        const f = await runAnalysisJob(job, lookup)
+        if (f) addFeatures(f)
       }, () => cancelled)
     }
 

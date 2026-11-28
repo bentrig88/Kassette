@@ -82,17 +82,19 @@ async function toMonoPCM(buffer: AudioBuffer): Promise<Float32Array> {
  *
  * `method`: 'degara' (both analysis passes) or 'multifeature' (~3× slower,
  * adds a confidence; kept for experiments — see analyzePCM).
+ * `prev`: an outdated record to top up instead of a full analysis.
  */
 export async function analyzeAudioBuffer(
   id: string,
   buffer: AudioBuffer,
   method: import('./audioAnalysis').RhythmMethod = 'degara',
+  prev?: TrackFeatures,
 ): Promise<TrackFeatures> {
   const samples = await toMonoPCM(buffer)
   const reqId = ++seq
   return new Promise<TrackFeatures>((resolve, reject) => {
     const worker = nextWorker()
     pending.set(reqId, { resolve, reject, worker })
-    worker.postMessage({ reqId, id, samples, sampleRate: TARGET_RATE, method }, [samples.buffer])
+    worker.postMessage({ reqId, id, samples, sampleRate: TARGET_RATE, method, prev }, [samples.buffer])
   })
 }
