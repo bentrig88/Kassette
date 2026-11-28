@@ -6,8 +6,12 @@ import type { AudioQuality } from '../types/music'
  * docs/superpowers/specs/2026-11-28-tape-sound-vu-design.md.
  */
 
-/** Hiss gain on band-limited white noise, × the volume knob (≈ −30 / −40 dB). */
-export const HISS_GAIN: Record<AudioQuality, number> = { lo: 0.03, mid: 0.01, hi: 0 }
+/**
+ * Hiss gain on white noise, × the volume knob. The hiss runs through the same
+ * treble roll-off as the music (tapeHiss.ts), so these are set to keep its
+ * loudness at ≈ −37 dBFS (LO) / −46 dBFS (MID) once band-limited.
+ */
+export const HISS_GAIN: Record<AudioQuality, number> = { lo: 0.071, mid: 0.014, hi: 0 }
 
 /** Speed wobble depth as a fraction of normal speed: wow (slow) + flutter (fast). */
 export const WOBBLE: Record<AudioQuality, { wow: number; flutter: number }> = {

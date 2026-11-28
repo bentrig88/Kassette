@@ -1,4 +1,4 @@
-import { tapeHissLevel, tapeHissLoopSeconds } from '../services/tapeHiss'
+import { tapeHissCutoff, tapeHissLevel, tapeHissLoopSeconds } from '../services/tapeHiss'
 import { setWobbleOverride } from '../hooks/useTapeWobble'
 import { getPlaybackElement } from '../services/appleMusic'
 
@@ -9,6 +9,7 @@ import { getPlaybackElement } from '../services/appleMusic'
 const hooks = {
   hissLevel: tapeHissLevel,
   hissLoopSeconds: tapeHissLoopSeconds,
+  hissCutoff: tapeHissCutoff,
   /** A/B the speed wobble while listening: wobble(false) / wobble(true); wobble(null) = default. */
   wobble: setWobbleOverride,
   rate: () => getPlaybackElement()?.playbackRate ?? null,
