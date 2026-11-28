@@ -146,6 +146,9 @@ export class PreviewPlayer implements MusicKit.MusicKitInstance {
         const analyser = ctx.createAnalyser()
         analyser.fftSize = 256
         analyser.smoothingTimeConstant = 0.6
+        // A wider window than the default −100…−30 dB, which pins loud masters at the top.
+        analyser.minDecibels = -90
+        analyser.maxDecibels = -20
         source.connect(filter)
         filter.connect(ctx.destination)
         source.connect(analyser)

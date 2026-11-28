@@ -3,8 +3,9 @@ import type { ReactNode } from 'react'
 import { motion, useMotionValue, useTransform, animate } from 'framer-motion'
 import { usePlayerStore } from '../store/playerStore'
 import { useMusicStore } from '../store/musicStore'
-import { getMusicKitInstance, getPlaybackElement, playQueueFrom, primePlayback, queueWindowIds, windowInSync } from '../services/appleMusic'
+import { getMusicKitInstance, getPlaybackElement, isPreviewMode, playQueueFrom, primePlayback, queueWindowIds, windowInSync } from '../services/appleMusic'
 import { playbackStates } from '../lib/playbackStates'
+import { getPreviewPlayer } from '../services/previewPlayer'
 import { useVUMeter } from '../hooks/useVUMeter'
 import { useAudioFilter } from '../hooks/useAudioFilter'
 import { useRewindSFX } from '../hooks/useRewindSFX'
@@ -21,6 +22,9 @@ import { setTapes3d, useTapes3d } from '../lib/tapes3d'
 
 // The inserted tape in 3D (lazy; only used when the 3D carousel is on — it
 // flies the tape in and hands off to this canvas). 2D body on failure.
+/** Try-it mode: the preview player's analyser drives the VU meter (stable identity). */
+const previewAnalyser = () => getPreviewPlayer().getAnalyser()
+
 const BayTape3D = lazy(() => import('./BayTape3D'))
 // The insert flight, under the door (also lazy; mounted only until it has landed).
 const FlightTape3D = lazy(() => import('./FlightTape3D'))
@@ -72,7 +76,7 @@ export function CassettePlayer() {
 
   const isPlaying = playbackState === 'playing'
 
-  const bars = useVUMeter(isPlaying)
+  const bars = useVUMeter(isPlaying, isPreviewMode() ? previewAnalyser : undefined)
   useMotorSFX(isPlaying || playbackState === 'loading')
   useAudioFilter(quality, isPlaying)
   const rewindSFX = useRewindSFX()
@@ -363,7 +367,9 @@ export function CassettePlayer() {
   // VU meter: average bar value → dB gauge position
   // dB frame: y=45, h=303. Gauge is 4px tall. At silence: bottom of frame. At peak: top.
   const avgVU = useMemo(() => bars.reduce((a, b) => a + b, 0) / (bars.length || 1), [bars])
-  const scaledVU = Math.min(1, Math.pow(avgVU * 4, 0.5)) * volume
+  // Try-it mode's bars are the real spectrum: show their level as is (the
+  // simulation's boost would pin the gauge at the top).
+  const scaledVU = (isPreviewMode() ? Math.min(1, avgVU) : Math.min(1, Math.pow(avgVU * 4, 0.5))) * volume
   const gaugeY = isPlaying ? (1 - scaledVU) * 230 : 286
 
   // Volume knob: track y=53, h=303, knob h=44. Top=max vol, bottom=min vol.
