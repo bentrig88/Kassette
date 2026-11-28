@@ -4,6 +4,7 @@ import './index.css'
 import App from './App.tsx'
 import authLogo from './assets/auth/auth-logo.svg'
 import authBg from './assets/auth/auth-background.webp'
+import { getDeveloperToken } from './services/developerToken'
 
 // Warm the loading-screen-critical assets at the earliest JS moment. The
 // post-auth LoadingScreen mounts before its own asset preloader can help it
@@ -19,6 +20,9 @@ void import('./components/AuthHero3D')
 void import('./components/CarouselTapes3D')
 void import('./components/BayTape3D')
 void import('./components/FlightTape3D')
+// Fetch the developer token now, alongside MusicKit's script, so it's ready
+// when MusicKit is configured. A rejection here is retried by the next caller.
+void getDeveloperToken().catch(() => {})
 
 // DEV ONLY: `window.__kassetteTry` console handles for checking try-it mode.
 if (import.meta.env.DEV) { void import('./dev/tryHooks'); void import('./dev/tapeHooks') }
