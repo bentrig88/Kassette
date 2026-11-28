@@ -1,11 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { AudioQuality } from '../types/music'
-
-const CUTOFF: Record<AudioQuality, { frequency: number; Q: number }> = {
-  lo:  { frequency: 1800, Q: 2.0 },
-  mid: { frequency: 5500, Q: 1.2 },
-  hi:  { frequency: 20000, Q: 0.7 },
-}
+import { CUTOFF } from '../lib/tapeQuality'
 
 interface Chain {
   context: AudioContext

@@ -3,7 +3,8 @@ import type { ReactNode } from 'react'
 import { motion, useMotionValue, useTransform, animate } from 'framer-motion'
 import { usePlayerStore } from '../store/playerStore'
 import { useMusicStore } from '../store/musicStore'
-import { getMusicKitInstance, playQueueFrom, queueWindowIds, windowInSync } from '../services/appleMusic'
+import { getMusicKitInstance, getPlaybackElement, playQueueFrom, primePlayback, queueWindowIds, windowInSync } from '../services/appleMusic'
+import { playbackStates } from '../lib/playbackStates'
 import { useVUMeter } from '../hooks/useVUMeter'
 import { useAudioFilter } from '../hooks/useAudioFilter'
 import { useRewindSFX } from '../hooks/useRewindSFX'
@@ -95,7 +96,7 @@ export function CassettePlayer() {
 
     const onStateChange = () => {
       const state = music.playbackState
-      const states = MusicKit.PlaybackStates
+      const states = playbackStates()
       if (state === states.playing) { setPlaybackState('playing'); setPendingPlay(false) }
       else if (state === states.paused) { setPlaybackState('paused') }
       else if (state === states.stopped) { setPlaybackState('stopped') }
@@ -175,6 +176,7 @@ export function CassettePlayer() {
   }, [volume])
 
   async function handlePlay() {
+    primePlayback() // synchronous, inside the click: try-it mode unlocks its audio here
     try {
       const music = getMusicKitInstance()
       if (playbackState === 'playing') { music.stop(); return }
@@ -193,6 +195,7 @@ export function CassettePlayer() {
   }
 
   function handlePause() {
+    primePlayback()
     try {
       const music = getMusicKitInstance()
       if (playbackState === 'paused') music.play()
@@ -202,12 +205,14 @@ export function CassettePlayer() {
   function handleStop() { setPendingPlay(false); try { getMusicKitInstance().stop(); setCurrentTime(0) } catch {/* */} }
 
   function handleNextTrack() {
+    primePlayback()
     const q = queuedTracksRef.current.length > 0 ? queuedTracksRef.current : (currentCassetteRef.current?.tracks ?? [])
     const nextIdx = currentTrackIndexRef.current + 1
     if (nextIdx < q.length) playQueueFrom(q, nextIdx).catch(() => {})
   }
 
   function handlePrevTrack() {
+    primePlayback()
     const q = queuedTracksRef.current.length > 0 ? queuedTracksRef.current : (currentCassetteRef.current?.tracks ?? [])
     const prevIdx = currentTrackIndexRef.current - 1
     if (prevIdx >= 0) playQueueFrom(q, prevIdx).catch(() => {})
@@ -243,7 +248,7 @@ export function CassettePlayer() {
 
   const fbPressRef = useRef<{ startedAt: number; positionAt: number } | null>(null)
   const fbRafRef = useRef<number | null>(null)
-  function getAudioEl() { return document.querySelector('audio') as HTMLAudioElement | null }
+  function getAudioEl() { return getPlaybackElement() }
   function startFF() { setReelModifier(1); const el = getAudioEl(); if (el) el.playbackRate = 8 }
   function stopFF() { setReelModifier(0); const el = getAudioEl(); if (el) el.playbackRate = 1 }
   function startFB() {

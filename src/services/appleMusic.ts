@@ -5,6 +5,8 @@ import { getNormalizer, isFreeTempo } from './featureNormalize'
 import type { UnanalyzableReason } from './featureCache'
 import { mapPool } from '../lib/mapPool'
 import { usePlayerStore } from '../store/playerStore'
+import { getPreviewPlayer } from './previewPlayer'
+import type { PreviewItem } from './previewPlayer'
 
 const DEVELOPER_TOKEN = import.meta.env.VITE_APPLE_MUSIC_DEVELOPER_TOKEN ?? ''
 
@@ -14,6 +16,55 @@ let configured = false
 // MusicKit sets cloudId and other internal fields on these during the API
 // response — we must reuse them for setQueue rather than constructing new ones.
 const rawItemCache = new Map<string, MusicKit.MediaItem>()
+
+// Try-it mode: who plays, and the demo tracks' queue items. Kept apart from
+// rawItemCache so demo items never end up in a signed-in library snapshot.
+let playerMode: 'musickit' | 'preview' = 'musickit'
+const previewItems = new Map<string, PreviewItem>()
+
+/** 'preview' routes playback to the preview player (try-it mode). */
+export function setPlayerMode(mode: 'musickit' | 'preview'): void {
+  playerMode = mode
+}
+
+export function isPreviewMode(): boolean {
+  return playerMode === 'preview'
+}
+
+/** Makes demo tracks queueable by the preview player. */
+export function registerPreviewItems(tracks: Track[]): void {
+  for (const t of tracks) {
+    if (!t.previewUrl) continue
+    previewItems.set(t.id, {
+      id: t.id,
+      type: 'songs',
+      previewUrl: t.previewUrl,
+      attributes: {
+        name: t.name,
+        artistName: t.artistName,
+        albumName: t.albumName,
+        genreNames: t.genreNames,
+        durationInMillis: t.durationInMillis,
+        isrc: t.isrc,
+      },
+    })
+  }
+}
+
+/** The queue item for a track in the current mode (undefined: not playable). */
+function queueItem(id: string): MusicKit.MediaItem | undefined {
+  return playerMode === 'preview' ? previewItems.get(id) : rawItemCache.get(id)
+}
+
+/** The <audio> element that is playing: FF / rewind act on it directly. */
+export function getPlaybackElement(): HTMLMediaElement | null {
+  return playerMode === 'preview' ? getPreviewPlayer().element : document.querySelector('audio')
+}
+
+/** Call synchronously at the start of a transport click (try-it mode unlocks its audio there). */
+export function primePlayback(): void {
+  if (playerMode === 'preview') getPreviewPlayer().prime()
+}
 
 /** Snapshot of the raw MediaItem cache (for the library IndexedDB snapshot). */
 export function getRawItemEntries(): [string, MusicKit.MediaItem][] {
@@ -281,14 +332,14 @@ export function shuffleTracks(tracks: Track[]): Track[] {
  * re-issues it from our queue via playQueueFrom.
  */
 export async function loadCassetteQueue(cassette: Cassette, startIndex = 0): Promise<Track[]> {
-  const music = MusicKit.getInstance()
+  const music = getMusicKitInstance()
 
   const shuffled = shuffleTracks(cassette.tracks)
 
   // Use original MediaItems from cache — they carry cloudId set by MusicKit's API
   const items = shuffled
     .slice(startIndex, startIndex + WINDOW)
-    .map((t) => rawItemCache.get(t.id))
+    .map((t) => queueItem(t.id))
     .filter((item): item is MusicKit.MediaItem => item !== undefined)
 
   await music.setQueue({ items })
@@ -297,7 +348,7 @@ export async function loadCassetteQueue(cassette: Cassette, startIndex = 0): Pro
 }
 
 export function getMusicKitInstance(): MusicKit.MusicKitInstance {
-  return MusicKit.getInstance()
+  return playerMode === 'preview' ? getPreviewPlayer() : MusicKit.getInstance()
 }
 
 /** Slider targets, 0–100 within the inserted tape; null = Any (that slider doesn't filter). */
@@ -514,7 +565,7 @@ const WINDOW = 20
 
 /** The ids playQueueFrom(tracks, startIndex) would load (tracks without a cached MediaItem are skipped). */
 export function queueWindowIds(tracks: Track[], startIndex: number): string[] {
-  return tracks.slice(startIndex, startIndex + WINDOW).filter((t) => rawItemCache.has(t.id)).map((t) => t.id)
+  return tracks.slice(startIndex, startIndex + WINDOW).filter((t) => queueItem(t.id) !== undefined).map((t) => t.id)
 }
 
 /**
@@ -542,7 +593,7 @@ export async function playQueueFrom(tracks: Track[], startIndex: number): Promis
   const music = getMusicKitInstance()
   const items = tracks
     .slice(startIndex, startIndex + WINDOW)
-    .map((t) => rawItemCache.get(t.id))
+    .map((t) => queueItem(t.id))
     .filter((item): item is MusicKit.MediaItem => item !== undefined)
   if (items.length === 0) return false
   await music.setQueue({ items })
