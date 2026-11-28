@@ -1,13 +1,12 @@
 import { GENRES, GENRE_COLORS } from '../types/music'
 import type { Cassette, Genre, Track } from '../types/music'
+import { getDeveloperToken } from './developerToken'
 
 /**
  * Try-it mode's tapes: Apple's current top-songs chart for each genre,
  * fetched with the developer token alone (no sign-in, no MusicKit script).
  * Each song carries its 30 s preview URL, so analysis needs no lookup.
  */
-
-const DEVELOPER_TOKEN = import.meta.env.VITE_APPLE_MUSIC_DEVELOPER_TOKEN ?? ''
 
 /** A signed-out visitor has no storefront; everyone gets the US charts. */
 const STOREFRONT = 'us'
@@ -80,11 +79,11 @@ function devFailing(genre: Genre): boolean {
   return v === 'all' || v.split(',').includes(genre)
 }
 
-async function fetchChart(genre: Genre, signal: AbortSignal): Promise<Track[]> {
+async function fetchChart(genre: Genre, token: string, signal: AbortSignal): Promise<Track[]> {
   if (devFailing(genre)) throw new Error(`demo-fail ${genre}`)
   const url = `https://api.music.apple.com/v1/catalog/${STOREFRONT}/charts`
     + `?types=songs&genre=${CHART_GENRE_IDS[genre]}&limit=${TRACKS_PER_TAPE}`
-  const res = await fetch(url, { headers: { Authorization: `Bearer ${DEVELOPER_TOKEN}` }, signal })
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal })
   if (!res.ok) throw new Error(`chart ${genre}: HTTP ${res.status}`)
   const body = (await res.json()) as ChartResponse
   const songs = body.results?.songs?.[0]?.data ?? []
@@ -100,7 +99,8 @@ export async function fetchDemoTapes(): Promise<{ cassettes: Cassette[]; tracks:
   const controller = new AbortController()
   const timer = window.setTimeout(() => controller.abort(), DEMO_TIMEOUT_MS)
   try {
-    const results = await Promise.allSettled(GENRES.map((g) => fetchChart(g, controller.signal)))
+    const token = await getDeveloperToken()
+    const results = await Promise.allSettled(GENRES.map((g) => fetchChart(g, token, controller.signal)))
     const cassettes: Cassette[] = []
     const byId = new Map<string, Track>()
     results.forEach((r, i) => {

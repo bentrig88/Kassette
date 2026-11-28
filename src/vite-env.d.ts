@@ -6,7 +6,8 @@ declare module '*.aac' {
 }
 
 interface ImportMetaEnv {
-  readonly VITE_APPLE_MUSIC_DEVELOPER_TOKEN: string
+  /** Fallback only: the app fetches a fresh token from /api/token first. */
+  readonly VITE_APPLE_MUSIC_DEVELOPER_TOKEN?: string
 }
 
 interface ImportMeta {

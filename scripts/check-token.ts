@@ -14,6 +14,7 @@ import {
   tokenResponse,
 } from '../api/token.ts'
 import type { TokenConfig } from '../api/token.ts'
+import { isUsableToken } from '../src/lib/tokenShape.ts'
 
 const NOW = 1_800_000_000_000
 const SUCCESS_CACHE = 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800'
@@ -135,6 +136,32 @@ await check('GET reads process.env', () => {
   } finally {
     for (const name of Object.keys(ENV)) delete process.env[name]
   }
+})
+
+// ── Client: is what /api/token answered really a token? ──────────────────────
+
+const PAD = 'x'.repeat(16)
+function fakeToken(payload: string): string {
+  return `${PAD}.${Buffer.from(payload).toString('base64url').padEnd(16, 'A')}.${PAD}`
+}
+const withExp = (exp: number) => fakeToken(JSON.stringify({ iss: 'T', exp }))
+
+await check('usable token', () => {
+  assert.equal(isUsableToken(withExp(NOW / 1000 + 3600), NOW), true)
+  assert.equal(isUsableToken(mintDeveloperToken(CONFIG, NOW).token, NOW), true)
+})
+
+await check('expired or about to expire', () => {
+  assert.equal(isUsableToken(withExp(NOW / 1000 - 1), NOW), false)
+  assert.equal(isUsableToken(withExp(NOW / 1000 + 30), NOW), false)
+})
+
+await check('html is not a token', () => {
+  assert.equal(isUsableToken('<!doctype html><html><head><title>Kassette</title></head></html>', NOW), false)
+  assert.equal(isUsableToken('not-a-jwt', NOW), false)
+  assert.equal(isUsableToken(undefined, NOW), false)
+  assert.equal(isUsableToken(42, NOW), false)
+  assert.equal(isUsableToken(fakeToken('this is not json at all'), NOW), false)
 })
 
 console.log(`ok ${count} checks`)

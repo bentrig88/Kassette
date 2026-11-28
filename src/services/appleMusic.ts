@@ -7,8 +7,7 @@ import { mapPool } from '../lib/mapPool'
 import { usePlayerStore } from '../store/playerStore'
 import { getPreviewPlayer } from './previewPlayer'
 import type { PreviewItem } from './previewPlayer'
-
-const DEVELOPER_TOKEN = import.meta.env.VITE_APPLE_MUSIC_DEVELOPER_TOKEN ?? ''
+import { getDeveloperToken } from './developerToken'
 
 let configured = false
 
@@ -78,12 +77,12 @@ export function restoreRawItems(entries: [string, MusicKit.MediaItem][]): void {
 
 export async function configureMusicKit(): Promise<void> {
   if (configured) return
-  if (!DEVELOPER_TOKEN) {
-    throw new Error('Missing VITE_APPLE_MUSIC_DEVELOPER_TOKEN in .env.local')
-  }
+  // From /api/token, or the baked token as fallback; rejects when neither is
+  // usable (the caller treats that as signed out).
+  const developerToken = await getDeveloperToken()
 
   await MusicKit.configure({
-    developerToken: DEVELOPER_TOKEN,
+    developerToken,
     app: {
       name: 'Kassette',
       build: '1.0.0',
