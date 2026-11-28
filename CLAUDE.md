@@ -40,6 +40,7 @@ src/
     featureNormalize.ts getNormalizer() / getTapeNormalizer() (memoised) — per-component mid-rank percentiles (library, or the inserted tape), composed into pace/energy/mood via signed ENERGY_WEIGHTS/MOOD_WEIGHTS and re-ranked; isFreeTempo()
     genreTable.ts       Apple genre name → exactly one tape (explicit table, keyword fallback); tapeForTrack()
     demoTapes.ts        Try-it mode: fetchDemoTapes() — 8 tapes from Apple's genre charts (dev token, plain fetch), 30 s preview tracks
+    tapeHiss.ts         Tape hiss: looped band-limited noise in its own AudioContext (setTapeHiss / tapeHissLevel)
     previewPlayer.ts    Try-it mode: PreviewPlayer — the MusicKit slice the deck uses, playing previews through one <audio> + its own Web Audio graph
   workers/
     analysis.worker.ts  Analysis worker (one instance per pool slot): runs analyzePCM off the main thread
@@ -48,6 +49,8 @@ src/
     analysisShared.ts   Shared 44.1 kHz decode OfflineAudioContext, in-flight Set (beginAnalysis/endAnalysis), active-tape hold (holdActive/whenActiveIdle)
     playbackStates.ts   MusicKit's PlaybackStates numbers without its script (playbackStates())
     tapeQuality.ts      LO/MID/HI low-pass CUTOFF table (shared by useAudioFilter and the preview player)
+    tapeCharacter.ts    LO/MID/HI tape character: HISS_GAIN, WOBBLE, TAPE_WOBBLE_ENABLED, wobbleRate()
+    vuModel.ts          Signed-in VU motion from tempo + Energy: vuTarget() + vuStep() ballistics, VU_DEFAULT
     device.ts           isPhone() — coarse pointer + short side < 768 px (try-it mode's phone card)
     analysisJob.ts      One track's analysis (lookup → fetch → decode → worker → IndexedDB) + planAnalysis (unanalyzed first, then top-ups) + runAnalysisJobs (chunked, pipelined lookups)
   hooks/
@@ -60,6 +63,8 @@ src/
     useRewindSFX.ts     SFX chain for fast-backward (start → loop → end)
     useButtonSFX.ts     One-shot SFX for transport button presses (reg + eject variants)
     useMotorSFX.ts      Looping motor SFX that runs while playbackState is playing or loading
+    useTapeHiss.ts      Drives the tape hiss (same running condition as the motor) per LO/MID/HI × volume
+    useTapeWobble.ts    Wow & flutter on the playing element's playbackRate (MID/LO), paused while FF/rewind is held
     useDoorSFX.ts       One-shot SFX for door opening and tape inserting
     useVhsParams.ts     Shared VHS overlay/displacement params (CSS vars + SVG attrs, localStorage)
   components/
@@ -89,6 +94,7 @@ src/
     TapePreview.tsx         DEV ONLY `/?tape-preview` — loading screen held open with sample tracks, no sign-in
     AuthPreview.tsx         DEV ONLY `/?auth-preview` — the sign-in screen without signing out
     PlayerPreview.tsx       DEV ONLY `/?player-preview` — carousel + player with sample cassettes (8 genres), MusicKit stub
+    tapeHooks.ts            DEV ONLY `window.__kassetteTape` — hissLevel(), rate(), wobble(on) A/B switch
     tryHooks.ts             DEV ONLY `window.__kassetteTry` — console handles for checking try-it mode (fetchDemoTapes, player, playQueueFrom, jumpToEnd…)
   assets/
     tapes/
@@ -198,8 +204,15 @@ Starts as soon as the track begins buffering (not just when audio starts) for a 
 Plain `new Audio()` — not routed through Web Audio, so it plays independently of the tape quality filter.
 
 ### VU meter
-DRM blocks real Web Audio analysis so the VU meter is a visual simulation.
-A pseudo-random LCG seeded by `performance.now()` generates bar heights at 80ms intervals, shaped to peak in mid frequencies.
+The deck's meter is one dB gauge (`.np-db-gauge`) at `top = (1 − min(1, avg(bars)) × volume) × 230` while playing, 286 at rest; `useVUMeter(isPlaying, getAnalyser?, music?)` supplies the bars.
+- **Signed in:** DRM blocks real analysis, so the playing track's tempo and Energy (within the inserted tape) drive `lib/vuModel.ts`: the gauge bobs at the tempo (an exponentially decaying pulse per beat, size `0.10 + 0.25·energy`, each beat ±20 % different, every 4th +15 %) around a base of `0.35 + 0.35·energy`, through VU ballistics (attack τ 0.08 s, release τ 0.25 s). Beat phase is unknowable (the analysed preview is an unknown 30 s of the song), so it bobs at the right speed, not on the beat. Free-tempo tracks get slow swells; unanalysed / unanalysable tracks use `VU_DEFAULT` (100 BPM, Energy 50).
+- **Try-it mode:** the preview player's analyser (real spectrum). DEV: `?vu-model` forces the model there, for checking signed out.
+- The old pseudo-random simulation (`generateBars`) remains only as a fallback with neither input. The old gauge formula `sqrt(avg·4)` pinned it at the top whenever music played.
+
+### Tape sound (LO / MID / HI)
+Values in `lib/tapeCharacter.ts`; spec `docs/superpowers/specs/2026-11-28-tape-sound-vu-design.md`. HI is clean (no change), MID light, LO clear. Works signed in even where DRM blocks the low-pass filter, because neither part touches the music's signal path.
+- **Hiss** (`services/tapeHiss.ts` + `useTapeHiss`): a 2 s white-noise buffer looped through a 2 kHz high-pass + 12 kHz low-pass in its own AudioContext, gain `HISS_GAIN[q] × volume` (LO 0.03 ≈ −30 dB, MID 0.01 ≈ −40 dB, HI 0), gliding (τ 0.03 s); runs exactly while the motor runs and stops on pause, stop, eject, tape end and unmount.
+- **Wow & flutter** (`useTapeWobble`): every animation frame sets the playing element's `playbackRate = wobbleRate(t, q)` — wow ±0.25 % (0.6 Hz + 0.37 × 0.23 Hz) + flutter ±0.06 % (7 Hz) on LO, half on MID — with pitch-keeping off (`preservesPitch` / `webkitPreservesPitch = false`), so it's heard (side effect: signed-in FF chipmunks too). It only writes the rate when it is within 0.05 of 1, so FF's 8× always wins, pauses while FF/rewind is held, and returns to exactly 1 on stop/pause, HI, or a hidden tab. `TAPE_WOBBLE_ENABLED` switches it off entirely (pitch-keeping then untouched) if it ever glitches Apple's stream.
 
 ### Shuffle
 On insert the WHOLE tape is shuffled once (Fisher-Yates, `shuffleTracks`) into `playerStore.baseQueue` / `queuedTracks` (there is no 100-track cap any more); MusicKit is only ever given 20-track windows of it (`playQueueFrom`), so the LCD matches what MusicKit is actually playing.
