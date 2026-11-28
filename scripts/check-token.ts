@@ -70,14 +70,20 @@ await check('env config', () => {
   for (const name of Object.keys(ENV)) {
     assert.equal(tokenConfigFromEnv({ ...ENV, [name]: '  ' }), null, `${name} blank`)
   }
-  // The key comes back normalised (trimmed), the IDs as given.
-  assert.deepEqual(tokenConfigFromEnv(ENV), { ...CONFIG, privateKey: PEM.trim() })
+  // The key comes back as canonical PEM (Node's own export already is), the IDs as given.
+  assert.deepEqual(tokenConfigFromEnv(ENV), CONFIG)
 })
 
 await check('messy pasted key still signs', () => {
   const quotedCrlf = `"${PEM.replace(/\n/g, '\r\n')}"  \n`
   const escaped = PEM.replace(/\n/g, '\\n')
-  for (const pasted of [quotedCrlf, escaped]) {
+  // What a single-line Secret field can do to a multi-line paste.
+  const stripped = PEM.replace(/\n/g, '')
+  const spaced = PEM.replace(/\n/g, ' ')
+  const indented = PEM.split('\n').map((line) => `   ${line}`).join('\n')
+  const crOnly = PEM.replace(/\n/g, '\r')
+  const bodyOnly = PEM.split('\n').filter((line) => line && !line.startsWith('-----')).join('')
+  for (const pasted of [quotedCrlf, escaped, stripped, spaced, indented, crOnly, bodyOnly]) {
     const config = tokenConfigFromEnv({ ...ENV, APPLE_MUSIC_PRIVATE_KEY: pasted })
     assert.ok(config)
     assert.equal(verifies(mintDeveloperToken(config, NOW).token), true)
@@ -119,14 +125,21 @@ await check('not configured', async () => {
   assert.deepEqual(await res.json(), { error: 'not-configured' })
 })
 
-await check('sign failure body is bare', async () => {
-  const broken = { ...CONFIG, privateKey: '-----BEGIN PRIVATE KEY-----\nnot-a-key\n-----END PRIVATE KEY-----' }
+await check('sign failure says why, without the key', async () => {
+  // A truncated real key: base64 that looks like key material but doesn't parse.
+  const body = PEM.split('\n').filter((line) => line && !line.startsWith('-----')).join('')
+  const truncated = body.slice(0, 60)
+  const broken = { ...CONFIG, privateKey: `-----BEGIN PRIVATE KEY-----\n${truncated}\n-----END PRIVATE KEY-----` }
   const res = tokenResponse(broken, undefined, NOW)
   assert.equal(res.status, 500)
   assert.equal(res.headers.get('cache-control'), 'no-store')
   const text = await res.text()
-  assert.equal(text.includes('not-a-key'), false)
-  assert.deepEqual(JSON.parse(text), { error: 'sign-failed' })
+  for (let i = 0; i + 12 <= truncated.length; i += 6) assert.equal(text.includes(truncated.slice(i, i + 12)), false)
+  const parsed = JSON.parse(text) as { error: string; detail: { code: unknown; base64Length: unknown } }
+  assert.deepEqual(Object.keys(parsed).sort(), ['detail', 'error'])
+  assert.equal(parsed.error, 'sign-failed')
+  assert.equal(parsed.detail.base64Length, 60)
+  assert.equal(typeof parsed.detail.code, 'string')
 })
 
 await check('GET reads process.env', () => {

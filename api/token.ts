@@ -43,13 +43,26 @@ export function mintDeveloperToken(
   return { token: `${signingInput}.${base64url(signature)}`, expiresAt: exp * 1000 }
 }
 
-/** Undo what pasting a PEM into a dashboard tends to do to it. */
+/**
+ * Rebuild canonical PEM from however the key was pasted: quoted, CRLF / CR,
+ * literal `\n`, indented, line breaks stripped or turned into spaces (what a
+ * single-line Secret field can do), or just the base64 body. The base64
+ * between the markers is all that matters; it's re-wrapped at 64 columns.
+ */
 function normalizeKey(raw: string): string {
-  let key = raw.trim()
-  if (key.length >= 2 && (key[0] === '"' || key[0] === "'") && key[key.length - 1] === key[0]) {
-    key = key.slice(1, -1)
-  }
-  return key.replace(/\\n/g, '\n').replace(/\r\n/g, '\n').trim()
+  const text = raw.replace(/\\r/g, '').replace(/\\n/g, '\n')
+  const marked = text.match(/-----BEGIN ([A-Z0-9 ]+)-----([\s\S]*?)-----END \1-----/)
+  const label = marked ? marked[1] : 'PRIVATE KEY'
+  const body = (marked ? marked[2] : text).replace(/[^A-Za-z0-9+/=]/g, '')
+  if (!body) return ''
+  return `-----BEGIN ${label}-----\n${(body.match(/.{1,64}/g) ?? []).join('\n')}\n-----END ${label}-----\n`
+}
+
+/** Why signing failed, without a single character of the key: OpenSSL's error code and the body's length. */
+function failureDetail(err: unknown, pem: string): { code: string; base64Length: number } {
+  const code = (err as { code?: unknown } | null)?.code
+  const base64Length = pem.split('\n').filter((line) => line && !line.startsWith('-----')).join('').length
+  return { code: typeof code === 'string' ? code : 'unknown', base64Length }
 }
 
 export function tokenConfigFromEnv(env: Record<string, string | undefined>): TokenConfig | null {
@@ -91,9 +104,11 @@ export function tokenResponse(config: TokenConfig | null, origins: string[] | un
   try {
     const { token, expiresAt } = mintDeveloperToken(config, nowMs, origins)
     return Response.json({ token, expiresAt }, { status: 200, headers: { 'Cache-Control': SUCCESS_CACHE } })
-  } catch {
-    // Deliberately bare: the error could quote key material.
-    return Response.json({ error: 'sign-failed' }, { status: 500, headers: { 'Cache-Control': 'no-store' } })
+  } catch (err) {
+    // Never the error's message (it could quote key material): only its code and the key's length.
+    const detail = failureDetail(err, config.privateKey)
+    console.error('[api/token] sign-failed', detail)
+    return Response.json({ error: 'sign-failed', detail }, { status: 500, headers: { 'Cache-Control': 'no-store' } })
   }
 }
 
