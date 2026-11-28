@@ -11,7 +11,7 @@ insert animation between them (a mix of 3D tape and 2D player).
 ## Decisions (agreed)
 - **Looks — hybrid (C):**
   - 6 opaque designs (Rock, Hip-Hop, Electronic, Reggae, Classical, Jazz): the existing flattened artwork
-    (`cassetteN-body-flat.webp`, all on the same 1115×700 template as the 3D layout) is mapped onto the
+    (`cassetteN-body-flat.webp`, 1115×700; each on its own layout, see "Fit to the artwork") is mapped onto the
     shell's front and back; edges use a colour sampled from the artwork. The genre sticker (bars, "A",
     genre, track count) is a canvas texture decal.
   - Folk (clear) and Pop (holographic): hollow shell in real transmissive plastic (iridescent for Pop)

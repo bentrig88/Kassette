@@ -388,9 +388,6 @@ Eagerly preloads all player, cassette, scene, and auth images during the loading
 - `resolve.alias` maps `lottie-web` → `lottie_light.min.js` (tree-shaken build).
 - MusicKit CDN `<script>` in `index.html` has `defer`.
 
-### `buildCassettes` / `matchesGenre`
-Each track's `genreNames` entries are lowercased once before the genre-keyword loop (not per genre).
-
 ---
 
 ## Dev Commands
