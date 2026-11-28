@@ -23,6 +23,10 @@ The UI consists of three zones stacked vertically:
 
 ## Project Structure
 ```
+api/
+  token.ts            Vercel function GET /api/token: signs 30-day MusicKit developer tokens server-side (also reused by the dev route in vite.config.ts)
+scripts/
+  check-token.ts      `npm run check:token` — checks for the token signer + the client's token test (throwaway key)
 src/
   types/
     musickit.d.ts       MusicKit v3 type declarations (custom, not @types/musickit-js)
@@ -40,6 +44,7 @@ src/
     featureNormalize.ts getNormalizer() / getTapeNormalizer() (memoised) — per-component mid-rank percentiles (library, or the inserted tape), composed into pace/energy/mood via signed ENERGY_WEIGHTS/MOOD_WEIGHTS and re-ranked; isFreeTempo()
     genreTable.ts       Apple genre name → exactly one tape (explicit table, keyword fallback); tapeForTrack()
     demoTapes.ts        Try-it mode: fetchDemoTapes() — 8 tapes from Apple's genre charts (dev token, plain fetch), 30 s preview tracks
+    developerToken.ts   getDeveloperToken() — one shared fetch of /api/token at boot (4 s timeout), baked VITE_ token as fallback
     tapeHiss.ts         Tape hiss: looped band-limited noise in its own AudioContext (setTapeHiss / tapeHissLevel)
     previewPlayer.ts    Try-it mode: PreviewPlayer — the MusicKit slice the deck uses, playing previews through one <audio> + its own Web Audio graph
   workers/
@@ -52,6 +57,7 @@ src/
     tapeCharacter.ts    LO/MID/HI tape character: HISS_GAIN, WOBBLE, TAPE_WOBBLE_ENABLED, wobbleRate()
     vuModel.ts          Signed-in VU motion from tempo + Energy: vuTarget() + vuStep() ballistics, VU_DEFAULT
     device.ts           isPhone() — coarse pointer + short side < 768 px (try-it mode's phone card)
+    tokenShape.ts       isUsableToken() — JWT-shaped with an exp > 1 min away (guards against HTML/errors answering /api/token)
     analysisJob.ts      One track's analysis (lookup → fetch → decode → worker → IndexedDB) + planAnalysis (unanalyzed first, then top-ups) + runAnalysisJobs (chunked, pipelined lookups)
   hooks/
     useKeyboardNav.ts   Left/right arrow key navigation for carousel
@@ -145,13 +151,19 @@ src/
 ---
 
 ## Environment Setup
-Copy `.env.local.example` to `.env.local` and add your Apple Music developer token:
+The developer token renews itself (see "Self-renewing developer token"). `.env.local` (gitignored) holds:
 ```
+# dev route /api/token signs with the local key
+APPLE_MUSIC_KEY_ID=your_key_id
+APPLE_MUSIC_TEAM_ID=your_team_id
+APPLE_MUSIC_PRIVATE_KEY_PATH=/absolute/path/to/AuthKey_XXXXXXXXXX.p8
+# fallback only, used when /api/token fails
 VITE_APPLE_MUSIC_DEVELOPER_TOKEN=your_jwt_here
 ```
+Vercel (Production + Preview) holds `APPLE_MUSIC_PRIVATE_KEY` (the .p8 contents, Sensitive), `APPLE_MUSIC_KEY_ID` and `APPLE_MUSIC_TEAM_ID`; the `VITE_` token there is the same fallback.
 
-### Generating the token
-Run `node generate-token.mjs` (fill in KEY_ID, TEAM_ID, and .p8 path first).
+### Generating a token by hand
+`node generate-token.mjs` (KEY_ID, TEAM_ID and the .p8 path filled in) still makes a 180-day token — only needed for the fallback now.
 The .p8 file, .env.local, and generate-token.mjs are all gitignored.
 
 ### Apple Developer Portal setup
@@ -163,6 +175,13 @@ The .p8 file, .env.local, and generate-token.mjs are all gitignored.
 ---
 
 ## Key Technical Decisions & Findings
+
+### Self-renewing developer token
+Spec: `docs/superpowers/specs/2026-11-28-token-renewal-design.md`. The token used to be baked into the build and lapsed every ~6 months (September 2026: "Connect with Apple Music" silently broke). Now `api/token.ts` (a Vercel Node.js function, web-standard `GET`) signs one on request with the private key from Vercel's server-side env — ES256, `{ alg, kid }` / `{ iss, iat, exp }`, exactly like `generate-token.mjs` — valid **30 days**, returned as `{ token, expiresAt }` with `Cache-Control: public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800` (the CDN answers almost every request). Not configured → 503 `not-configured`, a bad key → 500 `sign-failed` (bare: never quotes the key), both `no-store`. A pasted key survives quotes, CRLF and literal `\n`.
+- **Origin lock:** the `origin` claim lists the deployment's own sites, from Vercel's system env (`VERCEL_PROJECT_PRODUCTION_URL`, `VERCEL_URL`, `VERCEL_BRANCH_URL`, plus `APPLE_MUSIC_TOKEN_ORIGINS`, comma-separated) — never the request, so the cached token is the same for everyone. `APPLE_MUSIC_TOKEN_ORIGIN_LOCK=off` drops it. Dev tokens carry none (loopback origins are undocumented).
+- **Client:** `getDeveloperToken()` (`services/developerToken.ts`) starts at boot in `main.tsx`; `configureMusicKit` and the try-it chart fetch await it. One shared request; anything that isn't a usable token (`isUsableToken`: HTML, an error, < 1 min left) or no answer within 4 s → the baked `VITE_` token (DEV console note); neither → `no-developer-token` (signed-out screen). A failed attempt isn't kept. DEV: `?token-fail=error|hang`.
+- **Sign-in survives rotation:** MusicKit stores the user token under `music.<teamId>` (`storagePrefix` in musickit.js v3), not the developer token itself.
+- **Dev:** a dev-only Vite plugin (`devTokenRoute` in `vite.config.ts`) answers `/api/token` with the same `tokenResponse`, reading the .p8 at `APPLE_MUSIC_PRIVATE_KEY_PATH` (absolute, so worktrees work); always `no-store`. Checks: `npm run check:token` (Node type stripping; throwaway key). `api/` and `scripts/` are type-checked via `tsconfig.node.json`.
 
 ### MusicKit v3 queue — critical finding
 `setQueue` silently ignores manually constructed `MediaItem` objects (queue stays at 0).
