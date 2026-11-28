@@ -20,6 +20,9 @@ void import('./components/CarouselTapes3D')
 void import('./components/BayTape3D')
 void import('./components/FlightTape3D')
 
+// DEV ONLY: `window.__kassetteTry` console handles for checking try-it mode.
+if (import.meta.env.DEV) void import('./dev/tryHooks')
+
 const root = createRoot(document.getElementById('root')!)
 
 // DEV ONLY: `/?tape-preview` shows the loading screen without signing in;

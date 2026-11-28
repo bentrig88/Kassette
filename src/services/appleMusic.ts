@@ -184,7 +184,13 @@ export interface PreviewLookup {
 export async function fetchPreviewUrls(tracks: Track[]): Promise<PreviewLookup> {
   const urls = new Map<string, string>()
   const answered = new Set<string>()
-  const withCatalog = tracks.filter((t) => t.catalogId)
+  // Try-it mode's demo tracks already carry their preview (from the chart
+  // response): answer them here, so no catalog request (and no MusicKit) is
+  // needed for them.
+  for (const t of tracks) {
+    if (t.previewUrl) { urls.set(t.id, t.previewUrl); answered.add(t.id) }
+  }
+  const withCatalog = tracks.filter((t) => t.catalogId && !t.previewUrl)
   if (withCatalog.length === 0) return { urls, answered }
 
   const music = getMusicKitInstance()
