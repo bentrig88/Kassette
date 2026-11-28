@@ -590,19 +590,35 @@ input[type='range'] {
   flex-wrap: wrap;
   justify-content: flex-end;
 }
-.try-getam-link {
+/* "Get  Music": brand-red pill (Insert Tape's red), same size as the Connect pill */
+.try-getam-btn {
   font-family: 'Afacad', sans-serif;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  font-size: 0.95rem;
+  font-size: 1.05rem;
   color: #fff;
-  opacity: 0.8;
-  text-decoration: underline;
-  text-underline-offset: 0.25em;
-  transition: opacity 0.15s ease;
+  text-decoration: none;
+  padding: 0.7rem 1.6rem;
+  border: 1px solid #E20025;
+  border-radius: 9999px;
+  background: #E20025;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+  transition: background 0.18s ease, transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.18s ease;
 }
-.try-getam-link:hover { opacity: 1; }
+.try-getam-btn:hover {
+  background: #ff2a4c;
+  border-color: #ff2a4c;
+  transform: scale(1.06);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.25);
+}
+.try-getam-apple {
+  height: 0.82em;
+  width: auto;
+  display: inline-block;
+  vertical-align: -0.06em;
+  margin: 0 0.06em;
+}
 /* Try-it mode message card (end of tape, phones, empty library) */
 .try-card-backdrop {
   position: fixed;

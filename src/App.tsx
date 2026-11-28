@@ -31,6 +31,7 @@ import { SceneBackground } from './components/SceneBackground'
 import { LoadingScreen } from './components/LoadingScreen'
 import { VhsOverlay } from './components/VhsOverlay'
 import { TryCard } from './components/TryCard'
+import { AppleLogo } from './components/AppleLogo'
 import { VhsDebug } from './components/VhsDebug'
 import { useVhsParams } from './hooks/useVhsParams'
 import './index.css'
@@ -307,8 +308,8 @@ export default function App() {
         <div className="app">
           {tryMode && !isAuthenticated ? (
             <div className="try-top-controls">
-              <a className="try-getam-link" href={GET_APPLE_MUSIC_URL} target="_blank" rel="noopener">
-                Get Apple Music
+              <a className="try-getam-btn" href={GET_APPLE_MUSIC_URL} target="_blank" rel="noopener" aria-label="Get Apple Music">
+                Get <AppleLogo className="try-getam-apple" /> Music
               </a>
               <button className="signout-btn" onClick={handleConnect} disabled={connecting}>
                 Connect Apple Music
