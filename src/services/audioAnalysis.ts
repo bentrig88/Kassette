@@ -12,7 +12,7 @@
  * blend weights can be re-tuned without re-analysis.
  *
  * Expects 44100 Hz input: RhythmExtractor2013 has no sampleRate param and
- * assumes 44100 (analysisClient's TARGET_RATE matches).
+ * assumes 44100 (analysisShared's ANALYSIS_RATE matches).
  */
 import Essentia from 'essentia.js/dist/essentia.js-core.es.js'
 import { EssentiaWASM } from 'essentia.js/dist/essentia-wasm.es.js'

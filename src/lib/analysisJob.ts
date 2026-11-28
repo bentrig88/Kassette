@@ -8,7 +8,7 @@ import type { PreviewLookup } from '../services/appleMusic'
 import { analyzeAudioBuffer } from '../services/analysisClient'
 import { getFeatures, setFeatures, makeTombstone, isOutdated } from '../services/featureCache'
 import type { TrackFeatures } from '../services/featureCache'
-import { getSharedAudioContext, beginAnalysis, endAnalysis } from './analysisShared'
+import { getDecodeContext, beginAnalysis, endAnalysis } from './analysisShared'
 import type { Track } from '../types/music'
 
 export interface AnalysisJob {
@@ -79,7 +79,7 @@ export async function runAnalysisJob(
   try {
     const res = await fetch(url)
     if (!res.ok) return null
-    const decoded = await getSharedAudioContext().decodeAudioData(await res.arrayBuffer())
+    const decoded = await getDecodeContext().decodeAudioData(await res.arrayBuffer())
     // degara on both passes: multifeature measured no more accurate at ~3× the
     // cost, and one method keeps BPMs consistent (the two disagreed by an
     // octave on ~10% of clips).

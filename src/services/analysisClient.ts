@@ -1,10 +1,11 @@
 /**
  * Main-thread client for the analysis worker pool.
  *
- * Decoding stays on the main thread (native + async), then we resample the clip
- * to mono 44.1 kHz via OfflineAudioContext and transfer the raw PCM to a
- * worker, which runs the heavy DSP (Essentia.js WASM). 44100 Hz is required:
- * Essentia's RhythmExtractor2013 has no sampleRate parameter and assumes it.
+ * Decoding stays on the main thread (native + async; lib/analysisShared's
+ * decode context already yields 44.1 kHz), the channels are averaged to mono
+ * and the PCM is transferred to a worker, which runs the heavy DSP
+ * (Essentia.js WASM). 44100 Hz is required: Essentia's RhythmExtractor2013 has
+ * no sampleRate parameter and assumes it.
  *
  * A small round-robin pool of workers is used so multiple clips can be DSP'd in
  * parallel. The global `pending` map is keyed by `reqId` (monotonically
@@ -13,8 +14,7 @@
  * worker handled the request.
  */
 import type { TrackFeatures } from './featureCache'
-
-const TARGET_RATE = 44100
+import { ANALYSIS_RATE } from '../lib/analysisShared'
 
 interface WorkerResponse {
   reqId: number
@@ -62,22 +62,35 @@ function nextWorker(): Worker {
   return w
 }
 
-/** Resample a decoded buffer to mono TARGET_RATE PCM. */
+/** Average a decoded buffer's channels to mono PCM at ANALYSIS_RATE. */
 async function toMonoPCM(buffer: AudioBuffer): Promise<Float32Array> {
-  const length = Math.max(1, Math.ceil(buffer.duration * TARGET_RATE))
-  const offline = new OfflineAudioContext(1, length, TARGET_RATE)
-  const src = offline.createBufferSource()
-  src.buffer = buffer
-  src.connect(offline.destination)
-  src.start()
-  const rendered = await offline.startRendering()
-  // .slice() detaches a standalone ArrayBuffer we can transfer without harming
-  // the rendered AudioBuffer's internal storage.
-  return rendered.getChannelData(0).slice()
+  if (buffer.sampleRate !== ANALYSIS_RATE) {
+    // Not from the shared decode context: resample with an offline render.
+    const length = Math.max(1, Math.ceil(buffer.duration * ANALYSIS_RATE))
+    const offline = new OfflineAudioContext(1, length, ANALYSIS_RATE)
+    const src = offline.createBufferSource()
+    src.buffer = buffer
+    src.connect(offline.destination)
+    src.start()
+    buffer = await offline.startRendering()
+  }
+  const channels = buffer.numberOfChannels
+  // .slice() gives a standalone ArrayBuffer we can transfer without harming
+  // the AudioBuffer's internal storage.
+  const mono = buffer.getChannelData(0).slice()
+  if (channels > 1) {
+    for (let c = 1; c < channels; c++) {
+      const data = buffer.getChannelData(c)
+      for (let i = 0; i < mono.length; i++) mono[i] += data[i]
+    }
+    const scale = 1 / channels
+    for (let i = 0; i < mono.length; i++) mono[i] *= scale
+  }
+  return mono
 }
 
 /**
- * Resample `buffer` and run feature analysis in the worker pool. Rejects if the
+ * Downmix `buffer` and run feature analysis in the worker pool. Rejects if the
  * worker reports an error (callers already skip failed tracks).
  *
  * `method`: 'degara' (both analysis passes) or 'multifeature' (~3× slower,
@@ -95,6 +108,6 @@ export async function analyzeAudioBuffer(
   return new Promise<TrackFeatures>((resolve, reject) => {
     const worker = nextWorker()
     pending.set(reqId, { resolve, reject, worker })
-    worker.postMessage({ reqId, id, samples, sampleRate: TARGET_RATE, method, prev }, [samples.buffer])
+    worker.postMessage({ reqId, id, samples, sampleRate: ANALYSIS_RATE, method, prev }, [samples.buffer])
   })
 }
