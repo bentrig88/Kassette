@@ -3,11 +3,6 @@ import type { AudioQuality } from '../types/music'
 import { TAPE_WOBBLE_ENABLED, WOBBLE, wobbleRate } from '../lib/tapeCharacter'
 import { getPlaybackElement } from '../services/appleMusic'
 
-/** DEV A/B switch (`__kassetteTape.wobble(on)`); null = TAPE_WOBBLE_ENABLED. */
-let override: boolean | null = null
-export function setWobbleOverride(on: boolean | null): void { override = on }
-function wobbleEnabled(): boolean { return override ?? TAPE_WOBBLE_ENABLED }
-
 /** Further from 1 than any wobble: someone else (FF's 8×) owns the rate — leave it. */
 const FOREIGN_RATE = 0.05
 
@@ -47,6 +42,7 @@ function leaveWobble(): void {
  */
 export function useTapeWobble(running: boolean, quality: AudioQuality, held: boolean): void {
   useEffect(() => {
+    if (!TAPE_WOBBLE_ENABLED) return // switched off: fully inert, pitch-keeping untouched
     if (!running || held || WOBBLE[quality].wow === 0) {
       if (!held) leaveWobble() // held: FF/rewind own the rate (and FF chipmunks at MID/LO)
       return
@@ -56,7 +52,7 @@ export function useTapeWobble(running: boolean, quality: AudioQuality, held: boo
     const tick = () => {
       const el = getPlaybackElement() // re-read: MusicKit may swap or reset its element
       if (el && Math.abs(el.playbackRate - 1) <= FOREIGN_RATE) {
-        if (wobbleEnabled() && !document.hidden) {
+        if (!document.hidden) {
           takeOverPitch(el)
           el.playbackRate = wobbleRate((performance.now() - t0) / 1000, quality)
         } else {
