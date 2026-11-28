@@ -1,4 +1,6 @@
 import { tapeHissLevel } from '../services/tapeHiss'
+import { setWobbleOverride } from '../hooks/useTapeWobble'
+import { getPlaybackElement } from '../services/appleMusic'
 
 /**
  * DEV ONLY — `window.__kassetteTape`, console handles for checking the tape
@@ -6,6 +8,9 @@ import { tapeHissLevel } from '../services/tapeHiss'
  */
 const hooks = {
   hissLevel: tapeHissLevel,
+  /** A/B the speed wobble while listening: wobble(false) / wobble(true); wobble(null) = default. */
+  wobble: setWobbleOverride,
+  rate: () => getPlaybackElement()?.playbackRate ?? null,
 }
 
 declare global {

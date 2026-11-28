@@ -13,6 +13,7 @@ import { useButtonSFX } from '../hooks/useButtonSFX'
 import { useDoorSFX } from '../hooks/useDoorSFX'
 import { useMotorSFX } from '../hooks/useMotorSFX'
 import { useTapeHiss } from '../hooks/useTapeHiss'
+import { useTapeWobble } from '../hooks/useTapeWobble'
 import { usePreviewAnalysis } from '../hooks/usePreviewAnalysis'
 import { useKeyboardNav } from '../hooks/useKeyboardNav'
 import type { AudioQuality } from '../types/music'
@@ -393,6 +394,8 @@ export function CassettePlayer() {
   const [knobDragX, setKnobDragX] = useState<number | null>(null)
   // -1 = rewind held, 0 = normal, 1 = FF held
   const [reelModifier, setReelModifier] = useState<-1 | 0 | 1>(0)
+  // Wow & flutter on MID/LO; FF / rewind own the rate while held.
+  useTapeWobble(isPlaying, quality, reelModifier !== 0)
 
   const baseActive = isPlaying || pendingPlay || playbackState === 'loading'
   const reelSpeed = baseActive ? (reelModifier === 1 ? 3 : reelModifier === -1 ? -3 : 1) : 0
