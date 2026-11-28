@@ -1,20 +1,27 @@
 import { useEffect, useRef, useState } from 'react'
+import { vuStep, vuTarget } from '../lib/vuModel'
+import type { VuMusic } from '../lib/vuModel'
 
 const BAR_COUNT = 12
 
 /**
  * The VU meter's bars while playing.
- * Signed in, DRM-protected content prevents Web Audio API tapping, so we use
- * animated pseudo-random values seeded by time. Try-it mode passes
- * `getAnalyser` (previews aren't protected) and the bars follow the music.
+ * Try-it mode passes `getAnalyser` (previews aren't protected) and the bars
+ * follow the real spectrum. Signed in, DRM-protected content prevents Web
+ * Audio tapping, so `music` (the playing track's tempo + Energy) drives a
+ * model (lib/vuModel.ts) through VU ballistics; every bar reads that level.
+ * With neither, pseudo-random values seeded by time.
  */
-export function useVUMeter(isPlaying: boolean, getAnalyser?: () => AnalyserNode | null) {
+export function useVUMeter(isPlaying: boolean, getAnalyser?: () => AnalyserNode | null, music?: VuMusic) {
   const [bars, setBars] = useState<number[]>(new Array(BAR_COUNT).fill(0))
   const rafRef = useRef<number | null>(null)
   const lastTimeRef = useRef(0)
   const getAnalyserRef = useRef(getAnalyser)
   const binsRef = useRef<Uint8Array<ArrayBuffer> | null>(null)
-  useEffect(() => { getAnalyserRef.current = getAnalyser })
+  const musicRef = useRef(music)
+  const levelRef = useRef(0)
+  const lastModelTimeRef = useRef(0)
+  useEffect(() => { getAnalyserRef.current = getAnalyser; musicRef.current = music })
 
   useEffect(() => {
     if (!isPlaying) {
@@ -36,10 +43,22 @@ export function useVUMeter(isPlaying: boolean, getAnalyser?: () => AnalyserNode 
       }
     }
 
-    // Animate VU bars: the real spectrum when there is an analyser, else pseudo-random values
+    // Animate VU bars: the real spectrum, else the music model, else pseudo-random values
+    levelRef.current = 0
+    lastModelTimeRef.current = performance.now()
     function animate(time: number) {
       const analyser = getAnalyserRef.current?.() ?? null
-      if (time - lastTimeRef.current > (analyser ? 50 : 80)) {
+      const music = musicRef.current
+      if (!analyser && music) {
+        // Ballistics need every frame's dt; the bars update at ~30 fps.
+        const dt = (time - lastModelTimeRef.current) / 1000
+        lastModelTimeRef.current = time
+        levelRef.current = vuStep(levelRef.current, vuTarget(time / 1000, music), dt)
+        if (time - lastTimeRef.current > 33) {
+          lastTimeRef.current = time
+          setBars(new Array(BAR_COUNT).fill(levelRef.current))
+        }
+      } else if (time - lastTimeRef.current > (analyser ? 50 : 80)) {
         lastTimeRef.current = time
         if (analyser) {
           if (binsRef.current?.length !== analyser.frequencyBinCount) {

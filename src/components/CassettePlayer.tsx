@@ -17,6 +17,9 @@ import { useTapeWobble } from '../hooks/useTapeWobble'
 import { usePreviewAnalysis } from '../hooks/usePreviewAnalysis'
 import { useKeyboardNav } from '../hooks/useKeyboardNav'
 import type { AudioQuality } from '../types/music'
+import { getTapeNormalizer, isFreeTempo } from '../services/featureNormalize'
+import { VU_DEFAULT } from '../lib/vuModel'
+import type { VuMusic } from '../lib/vuModel'
 import * as A from '../assets/player/playerAssets'
 import logoUrl from '../assets/misc/logo.svg'
 import { CassetteTapeBody } from './CassetteTapeBody'
@@ -24,6 +27,9 @@ import { setTapes3d, useTapes3d } from '../lib/tapes3d'
 
 // The inserted tape in 3D (lazy; only used when the 3D carousel is on — it
 // flies the tape in and hands off to this canvas). 2D body on failure.
+/** DEV ONLY: `?vu-model` drives try-it mode's meter from the model too (to check it signed out). */
+const DEV_VU_MODEL = import.meta.env.DEV && new URLSearchParams(window.location.search).has('vu-model')
+
 /** Try-it mode: the preview player's analyser drives the VU meter (stable identity). */
 const previewAnalyser = () => getPreviewPlayer().getAnalyser()
 
@@ -78,7 +84,6 @@ export function CassettePlayer() {
 
   const isPlaying = playbackState === 'playing'
 
-  const bars = useVUMeter(isPlaying, isPreviewMode() ? previewAnalyser : undefined)
   useMotorSFX(isPlaying || playbackState === 'loading')
   useTapeHiss(isPlaying || playbackState === 'loading', quality, volume)
   useAudioFilter(quality, isPlaying)
@@ -348,6 +353,16 @@ export function CassettePlayer() {
   const displayQueue = queuedTracks.length > 0 ? queuedTracks : (currentCassette?.tracks ?? [])
   usePreviewAnalysis(displayQueue)
   const currentTrack = displayQueue[currentTrackIndex]
+
+  // VU meter: try-it mode reads the real audio; signed in, the playing track's
+  // tempo + Energy (within this tape) drive the model in lib/vuModel.ts.
+  const currentFeatures = usePlayerStore((s) => (currentTrack ? s.featuresMap.get(currentTrack.id) : undefined))
+  const vuMusic = useMemo<VuMusic>(() => {
+    if (!currentFeatures || currentFeatures.unanalyzable || !currentCassette) return VU_DEFAULT
+    const norm = getTapeNormalizer(usePlayerStore.getState().featuresMap, currentCassette.tracks)
+    return { bpm: isFreeTempo(currentFeatures) ? null : currentFeatures.bpm, energy: norm.normalize(currentFeatures).energy }
+  }, [currentFeatures, currentCassette])
+  const bars = useVUMeter(isPlaying, isPreviewMode() && !DEV_VU_MODEL ? previewAnalyser : undefined, vuMusic)
   let nextTrack = displayQueue[currentTrackIndex + 1]
   // While MusicKit drives playback its internal 20-track window may hold a
   // pre-re-sort order — show ITS actual next item so the NEXT line never lies.
@@ -377,9 +392,9 @@ export function CassettePlayer() {
   // VU meter: average bar value → dB gauge position
   // dB frame: y=45, h=303. Gauge is 4px tall. At silence: bottom of frame. At peak: top.
   const avgVU = useMemo(() => bars.reduce((a, b) => a + b, 0) / (bars.length || 1), [bars])
-  // Try-it mode's bars are the real spectrum: show their level as is (the
-  // simulation's boost would pin the gauge at the top).
-  const scaledVU = (isPreviewMode() ? Math.min(1, avgVU) : Math.min(1, Math.pow(avgVU * 4, 0.5))) * volume
+  // The bars are real levels in both modes (spectrum or music model): show
+  // them as is. The old sqrt(avg·4) boost pinned the gauge at the top.
+  const scaledVU = Math.min(1, avgVU) * volume
   const gaugeY = isPlaying ? (1 - scaledVU) * 230 : 286
 
   // Volume knob: track y=53, h=303, knob h=44. Top=max vol, bottom=min vol.
