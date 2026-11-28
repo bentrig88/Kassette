@@ -27,6 +27,7 @@ import { PlaylistController } from './components/PlaylistController'
 import { SceneBackground } from './components/SceneBackground'
 import { LoadingScreen } from './components/LoadingScreen'
 import { VhsOverlay } from './components/VhsOverlay'
+import { TryCard } from './components/TryCard'
 import { VhsDebug } from './components/VhsDebug'
 import { useVhsParams } from './hooks/useVhsParams'
 import './index.css'
@@ -83,6 +84,8 @@ export default function App() {
 
   useBackgroundAnalysis(allTracks)
   const bulkAddFeatures = usePlayerStore((s) => s.bulkAddFeatures)
+  const tapeEnded = usePlayerStore((s) => s.tapeEnded)
+  const setTapeEnded = usePlayerStore((s) => s.setTapeEnded)
 
   // Try-it mode: demo tapes from Apple's genre charts, played as 30 s
   // previews by the preview player (no account, no MusicKit at runtime).
@@ -300,6 +303,18 @@ export default function App() {
             </div>
           </div>
         </div>
+        {tryMode && !isAuthenticated && tapeEnded && (
+          <TryCard
+            title="Hear full songs from your own library"
+            body="Kassette turns your Apple Music library into tapes."
+            onClose={() => setTapeEnded(false)}
+            actions={[
+              { label: 'Connect Apple Music', onClick: handleConnect, primary: true },
+              { label: 'Get Apple Music', href: GET_APPLE_MUSIC_URL },
+              { label: 'Keep listening', onClick: () => setTapeEnded(false) },
+            ]}
+          />
+        )}
       </>
     )
   } else if (loadingComplete) {

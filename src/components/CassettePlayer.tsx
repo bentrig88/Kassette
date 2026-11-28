@@ -110,6 +110,8 @@ export function CassettePlayer() {
         const q = queuedTracksRef.current.length > 0 ? queuedTracksRef.current : (currentCassetteRef.current?.tracks ?? [])
         const nextIdx = currentTrackIndexRef.current + 1
         if (nextIdx < q.length) playQueueFrom(q, nextIdx).catch(() => {})
+        // Try-it mode: the demo tape is over — App shows the sign-up card.
+        else if (isPreviewMode()) usePlayerStore.getState().setTapeEnded(true)
       }
     }
 

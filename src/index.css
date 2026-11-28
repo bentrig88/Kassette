@@ -603,6 +603,84 @@ input[type='range'] {
   transition: opacity 0.15s ease;
 }
 .try-getam-link:hover { opacity: 1; }
+/* Try-it mode message card (end of tape, phones, empty library) */
+.try-card-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  background: rgba(0, 0, 0, 0.5);
+}
+.try-card {
+  position: relative;
+  max-width: 34rem;
+  width: 100%;
+  padding: 2.25rem 2.5rem 2rem;
+  border-radius: 36px;
+  /* Dark glass: the deck behind it is pale, so white-tinted glass read weakly */
+  background: rgba(18, 18, 18, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+  color: #fff;
+  font-family: 'Afacad', sans-serif;
+  text-align: center;
+}
+.try-card-title {
+  margin: 0 0 0.6rem;
+  font-weight: 700;
+  font-size: clamp(1.5rem, 3vw, 2.1rem);
+  line-height: 1.1;
+  text-transform: uppercase;
+}
+.try-card-body {
+  margin: 0 0 1.6rem;
+  font-size: 1.05rem;
+  line-height: 1.35;
+  opacity: 0.85;
+}
+.try-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  justify-content: center;
+}
+.try-card-btn {
+  padding: 0.7rem 1.5rem;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-family: 'Afacad', sans-serif;
+  font-weight: 600;
+  font-size: 1.05rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.18s ease, transform 0.18s ease;
+}
+.try-card-btn:hover { background: rgba(255, 255, 255, 0.24); transform: scale(1.04); }
+.try-card-btn--primary { background: #E20025; border-color: #E20025; font-weight: 700; }
+.try-card-btn--primary:hover { background: #ff2a4c; }
+.try-card-close {
+  position: absolute;
+  top: 0.9rem;
+  right: 1.1rem;
+  background: none;
+  border: none;
+  color: #fff;
+  opacity: 0.7;
+  font-size: 1.6rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.try-card-close:hover { opacity: 1; }
+
 .try-connect-error {
   flex-basis: 100%;
   margin: 0;
@@ -2289,6 +2367,15 @@ input[type='range'] {
   background: #fff;
   border-radius: 1px;
   transition: width 0.5s linear;
+}
+/* Try-it mode: "PREVIEW" beside NOW, so 0:30 tracks read as intended */
+.np-screen-tag {
+  margin-left: 5px;
+  padding: 0 3px;
+  border: 1px solid rgba(255,255,255,0.45);
+  border-radius: 2px;
+  color: rgba(255,255,255,0.75);
+  letter-spacing: 1px;
 }
 .np-screen-time {
   font-size: 8px;
