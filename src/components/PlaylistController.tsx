@@ -233,7 +233,14 @@ export function PlaylistController() {
 
   // A side ended with a fresh shuffle waiting (the mixtape ran out, or the
   // demo's side B): order it by the current subgenres + targets, so NEXT shows
-  // what the flip will really start with.
+  // what the flip will really start with. endSide calls orderRestart at once
+  // (a hidden-tab auto-reverse flips before effects run); the effect below is
+  // the fallback.
+  useEffect(() => {
+    const orderRestart = () => applyAll(usePlayerStore.getState().filters, subgenresRef.current)
+    usePlayerStore.setState({ orderRestart })
+    return () => { if (usePlayerStore.getState().orderRestart === orderRestart) usePlayerStore.setState({ orderRestart: null }) }
+  }, [applyAll])
   useEffect(() => {
     if (!restartBase || restartQueue) return
     applyAll(usePlayerStore.getState().filters, subgenresRef.current)

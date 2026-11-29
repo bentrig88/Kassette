@@ -117,6 +117,20 @@ export function CassettePlayer() {
     const onStateChange = () => {
       const state = music.playbackState
       const states = playbackStates()
+      // A side that has ended stays stopped, whatever the player does late (a
+      // song past the side's end still starting after endSide's stop, a stray
+      // play): show stopped, never latch PLAY, and stop it again. PREV and the
+      // flip clear sideEnded before they start anything.
+      if (usePlayerStore.getState().sideEnded) {
+        setPlaybackState('stopped')
+        setPendingPlay(false)
+        if (state !== states.stopped && state !== states.completed) {
+          setTimeout(() => {
+            if (usePlayerStore.getState().sideEnded) { try { music.stop() } catch {/* */} }
+          }, 0)
+        }
+        return
+      }
       if (state === states.playing) { setPlaybackState('playing'); setPendingPlay(false) }
       else if (state === states.paused) { setPlaybackState('paused') }
       else if (state === states.stopped) {
@@ -125,12 +139,7 @@ export function CassettePlayer() {
         // to start audio — don't leave Play latched over silence.
         if (isPreviewMode()) setPendingPlay(false)
       }
-      else if (state === states.loading || state === states.waiting) {
-        setPlaybackState('loading')
-        // A side that has ended stays stopped: endSide's stop may land just
-        // after the player started loading a song past the side's end.
-        if (!usePlayerStore.getState().sideEnded) setPendingPlay(true)
-      }
+      else if (state === states.loading || state === states.waiting) { setPlaybackState('loading'); setPendingPlay(true) }
       else if (state === states.completed) {
         setPlaybackState('stopped')
         // The window ended. Windows stop at the side's last song, so with no
@@ -144,6 +153,9 @@ export function CassettePlayer() {
     }
 
     const onNowPlayingChange = () => {
+      // Ended: a late song change is stale — it must not move NOW / NEXT or
+      // mark an unheard song as heard (the state handler stops the player).
+      if (usePlayerStore.getState().sideEnded) return
       const nowId = music.nowPlayingItem?.id
       const q = queuedTracksRef.current.length > 0 ? queuedTracksRef.current : (currentCassetteRef.current?.tracks ?? [])
 
@@ -406,6 +418,7 @@ export function CassettePlayer() {
       endedPosMs: sidePositionMs(q, s.sideStart, end, Infinity),
       ...(runOut || demoOver ? { restartBase: shuffleTracks(s.currentCassette?.tracks ?? q), restartQueue: null } : {}),
     })
+    if (runOut || demoOver) usePlayerStore.getState().orderRestart?.()
     // Try-it mode: the demo is over — App shows the sign-up card (signed out).
     if (demoOver) s.setTapeEnded(true)
     // AUTO-REV flips straight away (no clunk) — except into a signed-out
@@ -453,6 +466,7 @@ export function CassettePlayer() {
 
   /** Start the side the tape was just turned to, from its first song. */
   async function beginNextSide() {
+    if (usePlayerStore.getState().restartBase && !usePlayerStore.getState().restartQueue) usePlayerStore.getState().orderRestart?.()
     const s = usePlayerStore.getState()
     let start = s.currentTrackIndex + 1
     if (s.restartBase) {

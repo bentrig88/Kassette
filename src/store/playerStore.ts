@@ -95,6 +95,13 @@ export interface PlayerState extends SideState {
   insertSeq: number
   /** The flip after the mixtape ran out: a fresh shuffle, heard history cleared. */
   restartMixtape: (base: Track[], queue: Track[]) => void
+  /**
+   * Orders `restartBase` into `restartQueue` by the current subgenres + targets,
+   * synchronously (registered by PlaylistController, which owns the subgenre
+   * selection). endSide calls it at once: a hidden-tab auto-reverse flips
+   * before any React effect could run.
+   */
+  orderRestart: (() => void) | null
 
   insertCassette: (cassette: Cassette, sideMs: number) => void
   setQueuedTracks: (tracks: Track[]) => void
@@ -147,6 +154,7 @@ export const usePlayerStore = create<PlayerState>()(persist((set) => ({
   autoReverse: false,
   setAutoReverse: (on) => set({ autoReverse: on }),
   insertSeq: 0,
+  orderRestart: null,
   restartMixtape: (base, queue) =>
     set({
       baseQueue: base, queuedTracks: queue, currentTrackIndex: 0, playedIds: new Set<string>(),
