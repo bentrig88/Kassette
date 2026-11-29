@@ -2,9 +2,10 @@ import { Component, Suspense, lazy, useEffect, useLayoutEffect, useRef, useMemo,
 import type { ReactNode } from 'react'
 import { motion, useMotionValue, useTransform, animate } from 'framer-motion'
 import { deckQueue, sideEndOf, usePlayerStore } from '../store/playerStore'
-import { otherSide, sidePositionMs } from '../lib/tapeSide'
+import { FLIP, otherSide, sideEndIndex, sidePositionMs } from '../lib/tapeSide'
+import type { Side } from '../lib/tapeSide'
 import { useMusicStore } from '../store/musicStore'
-import { getMusicKitInstance, getPlaybackElement, isPreviewMode, playQueueFrom, primePlayback, queueWindowIds, windowInSync } from '../services/appleMusic'
+import { getMusicKitInstance, getPlaybackElement, isPreviewMode, playQueueFrom, primePlayback, queueWindowIds, shuffleTracks, windowInSync } from '../services/appleMusic'
 import { playbackStates } from '../lib/playbackStates'
 import { getPreviewPlayer } from '../services/previewPlayer'
 import { useVUMeter } from '../hooks/useVUMeter'
@@ -214,7 +215,9 @@ export function CassettePlayer() {
 
   async function handlePlay() {
     primePlayback() // synchronous, inside the click: try-it mode unlocks its audio here
-    if (usePlayerStore.getState().sideEnded) return
+    if (isFlipping()) return
+    // PLAY at the end of a side flips the tape (door, turn, door, next side).
+    if (usePlayerStore.getState().sideEnded) { flipTape(); return }
     try {
       const music = getMusicKitInstance()
       if (playbackState === 'playing') { music.stop(); return }
@@ -234,18 +237,22 @@ export function CassettePlayer() {
 
   function handlePause() {
     primePlayback()
+    if (isFlipping()) return
     try {
       const music = getMusicKitInstance()
       if (playbackState === 'paused') music.play()
       else music.pause()
     } catch {/* */}
   }
-  function handleStop() { setPendingPlay(false); try { getMusicKitInstance().stop(); setCurrentTime(0) } catch {/* */} }
+  function handleStop() {
+    if (isFlipping()) return
+    setPendingPlay(false); try { getMusicKitInstance().stop(); setCurrentTime(0) } catch {/* */}
+  }
 
   function handleNextTrack() {
     primePlayback()
     const s = usePlayerStore.getState()
-    if (s.sideEnded) return
+    if (s.sideEnded || s.flipping) return
     const q = queuedTracksRef.current.length > 0 ? queuedTracksRef.current : (currentCassetteRef.current?.tracks ?? [])
     const nextIdx = currentTrackIndexRef.current + 1
     const end = sideEndOf(s)
@@ -259,6 +266,7 @@ export function CassettePlayer() {
     const s = usePlayerStore.getState()
     const q = queuedTracksRef.current.length > 0 ? queuedTracksRef.current : (currentCassetteRef.current?.tracks ?? [])
     const cur = currentTrackIndexRef.current
+    if (s.flipping) return
     if (s.sideEnded) {
       // At the side's end PREV replays its last song (the queue is untouched,
       // also while a restart is pending — that's dropped and re-decided).
@@ -276,20 +284,24 @@ export function CassettePlayer() {
   // ←/→ skip tracks while a tape is inserted (pre-insert the carousel owns the
   // arrows). useKeyboardNav ignores keystrokes on focused inputs, so the filter
   // sliders keep their native arrow-key behavior when focused.
+  // Ignored (and silent) while the tape flips.
   useKeyboardNav(
-    () => { playReg(); handlePrevTrack() },
-    () => { playReg(); handleNextTrack() },
+    () => { if (isFlipping()) return; playReg(); handlePrevTrack() },
+    () => { if (isFlipping()) return; playReg(); handleNextTrack() },
     isInserted,
   )
 
   // Media Session API — maps Mac keyboard play/pause (and next/prev) to transport controls
   useEffect(() => {
     if (!('mediaSession' in navigator) || !isInserted) return
-    navigator.mediaSession.setActionHandler('play', () => { playReg(); handlePause() })
-    navigator.mediaSession.setActionHandler('pause', () => { playReg(); handlePause() })
-    navigator.mediaSession.setActionHandler('stop', () => { playReg(); handleStop() })
-    navigator.mediaSession.setActionHandler('nexttrack', () => { playReg(); handleNextTrack() })
-    navigator.mediaSession.setActionHandler('previoustrack', () => { playReg(); handlePrevTrack() })
+    // A media-key play at a side's end flips the tape, like PLAY.
+    // Media keys are ignored (and silent) while the tape flips.
+    const key = (fn: () => void) => () => { if (isFlipping()) return; playReg(); fn() }
+    navigator.mediaSession.setActionHandler('play', key(() => { if (usePlayerStore.getState().sideEnded) handlePlay(); else handlePause() }))
+    navigator.mediaSession.setActionHandler('pause', key(handlePause))
+    navigator.mediaSession.setActionHandler('stop', key(handleStop))
+    navigator.mediaSession.setActionHandler('nexttrack', key(handleNextTrack))
+    navigator.mediaSession.setActionHandler('previoustrack', key(handlePrevTrack))
     return () => {
       navigator.mediaSession.setActionHandler('play', null)
       navigator.mediaSession.setActionHandler('pause', null)
@@ -306,13 +318,14 @@ export function CassettePlayer() {
   // Only a held FF resets the rate on release: the pointer merely leaving the
   // button must not snap a MID/LO wobble to 1 for a frame (an audible blip).
   const ffHeldRef = useRef(false)
-  function startFF() { ffHeldRef.current = true; setReelModifier(1); const el = getAudioEl(); if (el) el.playbackRate = 8 }
+  function startFF() { if (isFlipping()) return; ffHeldRef.current = true; setReelModifier(1); const el = getAudioEl(); if (el) el.playbackRate = 8 }
   function stopFF() {
     if (!ffHeldRef.current) return
     ffHeldRef.current = false
     setReelModifier(0); const el = getAudioEl(); if (el) el.playbackRate = 1
   }
   function startFB() {
+    if (isFlipping()) return
     setReelModifier(-1)
     const el = getAudioEl(); if (el) el.muted = true
     fbPressRef.current = { startedAt: Date.now(), positionAt: getMusicKitInstance().currentPlaybackTime }
@@ -352,6 +365,7 @@ export function CassettePlayer() {
   }
 
   async function handleEject() {
+    if (isFlipping()) return
     setPendingPlay(false)
     cancelRewind()
     stopFF()
@@ -379,9 +393,89 @@ export function CassettePlayer() {
       }, 0)
     }
     setPendingPlay(false)
+    const q = deckQueue(s)
     const end = sideEndOf(s)
-    s.setSide({ sideEnded: true, endedPosMs: sidePositionMs(deckQueue(s), s.sideStart, end, Infinity) })
-    playEject()
+    // The mixtape ran out (no song after this side), or the demo tape's side
+    // B is over: the flip starts the tape again as a fresh shuffle. Shuffled
+    // now, so NEXT can already show its first song (PlaylistController orders
+    // it by the current subgenres + targets into restartQueue).
+    const runOut = end + 1 >= q.length
+    const demoOver = isPreviewMode() && s.side === 'B'
+    s.setSide({
+      sideEnded: true,
+      endedPosMs: sidePositionMs(q, s.sideStart, end, Infinity),
+      ...(runOut || demoOver ? { restartBase: shuffleTracks(s.currentCassette?.tracks ?? q), restartQueue: null } : {}),
+    })
+    // Try-it mode: the demo is over — App shows the sign-up card (signed out).
+    if (demoOver) s.setTapeEnded(true)
+    // AUTO-REV flips straight away (no clunk) — except into a signed-out
+    // visitor's sign-up card, which waits for them.
+    if (s.autoReverse && !(demoOver && !useMusicStore.getState().isAuthenticated)) flipTape()
+    else playEject()
+  }
+
+  function isFlipping() { return usePlayerStore.getState().flipping }
+
+  // The side the LCD reports as ended while the tape turns over (the store's
+  // `side` switches halfway through the flip).
+  const [flipFrom, setFlipFrom] = useState<Side | null>(null)
+  const flipTimersRef = useRef<ReturnType<typeof setTimeout>[]>([])
+  useEffect(() => () => { flipTimersRef.current.forEach(clearTimeout); flipTimersRef.current = [] }, [])
+
+  /**
+   * Turn the tape over at a side's end: the door opens (door sound), the tape
+   * turns (the side switches, counter and packs to the start), the door closes
+   * (insert sound), the next side starts — FLIP's timings, ~1.2 s. In a hidden
+   * tab (no animation frames) it happens at once, silently.
+   */
+  function flipTape() {
+    const s = usePlayerStore.getState()
+    if (!s.sideEnded || s.flipping) return
+    const next = otherSide(s.side)
+    const turn = { side: next, endedPosMs: 0, counterMarkMs: 0 }
+    if (document.hidden) {
+      s.setSide(turn)
+      void beginNextSide()
+      return
+    }
+    setFlipFrom(s.side)
+    s.setSide({ flipping: true })
+    playDoorOpen()
+    animate(doorAngle, -45, { duration: FLIP.doorS, ease: [0, 0, 0.58, 1] })
+    const at = (ms: number, fn: () => void) => { flipTimersRef.current.push(setTimeout(fn, ms)) }
+    at(FLIP.turnAtMs, () => usePlayerStore.getState().setSide(turn))
+    at(FLIP.closeAtMs, () => {
+      playTapeInsert()
+      animate(doorAngle, 0, { duration: FLIP.doorS, ease: [0, 0, 0.3, 1] })
+    })
+    at(FLIP.startAtMs, () => { flipTimersRef.current = []; void beginNextSide() })
+  }
+
+  /** Start the side the tape was just turned to, from its first song. */
+  async function beginNextSide() {
+    const s = usePlayerStore.getState()
+    let start = s.currentTrackIndex + 1
+    if (s.restartBase) {
+      s.restartMixtape(s.restartBase, s.restartQueue ?? s.restartBase)
+      start = 0
+    } else if (start >= deckQueue(s).length) {
+      // Safety net (endSide normally decided this): start the tape again.
+      const base = shuffleTracks(s.currentCassette?.tracks ?? deckQueue(s))
+      s.restartMixtape(base, base)
+      start = 0
+    }
+    const fresh = usePlayerStore.getState()
+    const q = deckQueue(fresh)
+    fresh.setSide({ sideStart: start, sideEnded: false, flipping: false, restartBase: null, restartQueue: null })
+    fresh.setTapeEnded(false)
+    setFlipFrom(null)
+    setCurrentTrackIndex(start)
+    setCurrentTime(0)
+    setPendingPlay(true)
+    try {
+      const started = await playQueueFrom(q, start, sideEndIndex(q, start, fresh.sideMs))
+      if (!started) setPendingPlay(false)
+    } catch (e) { setPendingPlay(false); console.error(e) }
   }
   // The MusicKit event handlers are registered once per insert: they reach
   // the current endSide through this ref.
@@ -727,8 +821,8 @@ export function CassettePlayer() {
         currentTime={currentTime}
         duration={duration}
         progress={progress}
-        nextLabel={sideEnded || currentTrackIndex >= sideEnd ? `NEXT · SIDE ${otherSide(side)}` : 'NEXT'}
-        endedSide={sideEnded ? side : null}
+        nextLabel={sideEnded || currentTrackIndex >= sideEnd ? `NEXT · SIDE ${otherSide(flipFrom ?? side)}` : 'NEXT'}
+        endedSide={sideEnded ? (flipFrom ?? side) : null}
         endPrompt={!flipping}
       />
 

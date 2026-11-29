@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { deckQueue, usePlayerStore } from '../store/playerStore'
-import { remapSideStart } from '../lib/tapeSide'
-import { orderByFilters, rebuildQueue, hasFilters } from '../services/appleMusic'
+import { freshQueue, remapSideStart } from '../lib/tapeSide'
+import { orderByFilters, rebuildQueue, hasFilters, shuffleTracks } from '../services/appleMusic'
 import type { FilterTargets } from '../services/appleMusic'
 import { getTapeNormalizer, isFreeTempo } from '../services/featureNormalize'
 import { SubgenreSelect } from './SubgenreSelect'
@@ -111,8 +111,10 @@ export function PlaylistController() {
   const currentTrackIndex = usePlayerStore((s) => s.currentTrackIndex)
   const isInserted = usePlayerStore((s) => s.isInserted)
   const queuedTracks = usePlayerStore((s) => s.queuedTracks)
-  const baseQueue = usePlayerStore((s) => s.baseQueue)
   const band = usePlayerStore((s) => s.matchBand)
+  const insertSeq = usePlayerStore((s) => s.insertSeq)
+  const restartBase = usePlayerStore((s) => s.restartBase)
+  const restartQueue = usePlayerStore((s) => s.restartQueue)
 
   // Selected subgenres; empty = "All" (no subgenre restriction).
   const [subgenres, setSubgenres] = useState<string[]>([])
@@ -143,6 +145,24 @@ export function PlaylistController() {
     const s = usePlayerStore.getState()
     if (!s.isInserted) return
 
+    const norm = getTapeNormalizer(s.featuresMap, s.currentCassette?.tracks ?? s.baseQueue)
+    let usedBand = 0
+    const sort = (candidates: typeof s.baseQueue) => {
+      const order = orderByFilters(candidates, s.featuresMap, targets, norm)
+      usedBand = order.band
+      return order.tracks
+    }
+
+    // A side that ran the mixtape out (or the demo's side B) has ended with a
+    // fresh shuffle waiting for the flip: a filter change only re-orders what
+    // that next side starts with.
+    if (s.sideEnded && s.restartBase) {
+      const restartQueue = freshQueue(s.restartBase, subs, sort)
+      s.setMatchBand(usedBand)
+      s.setSide({ restartQueue })
+      return
+    }
+
     // The pool is baseQueue: the WHOLE tape, shuffled once per insert, so
     // both "All" and a subgenre selection reach every track, in mixtape order
     // (stable across slider moves within one insert).
@@ -154,8 +174,6 @@ export function PlaylistController() {
     // that, the listening history and the current track are kept, and heard
     // tracks never come back. Ranked within this tape, so every slider spans
     // the tape's own range.
-    const norm = getTapeNormalizer(s.featuresMap, s.currentCassette?.tracks ?? pool)
-    let usedBand = 0
     const { queue, currentTrackIndex: idx, rebuiltNow } = rebuildQueue({
       queuedTracks: s.queuedTracks,
       currentTrackIndex: s.currentTrackIndex,
@@ -165,13 +183,15 @@ export function PlaylistController() {
       subgenres: subs,
       // A side that has ended stays ended: only what follows it changes.
       keepNow: opts.keepNow || s.sideEnded,
-      sort: (candidates) => {
-        const order = orderByFilters(candidates, s.featuresMap, targets, norm)
-        usedBand = order.band
-        return order.tracks
-      },
+      sort,
     })
     s.setMatchBand(usedBand)
+    // Ended, and the new order leaves nothing after the side's last song (a
+    // subgenre with no unheard songs left): the flip will start a fresh shuffle.
+    if (s.sideEnded && idx + 1 >= queue.length) {
+      const base = shuffleTracks(s.currentCassette?.tracks ?? pool)
+      s.setSide({ restartBase: base, restartQueue: freshQueue(base, subs, sort) })
+    }
     // Same order as before (e.g. a live re-sort that changed nothing): leave
     // the queue alone, so MusicKit's window isn't flagged stale for nothing.
     if (idx === s.currentTrackIndex && queue.length === s.queuedTracks.length && queue.every((t, i) => t.id === s.queuedTracks[i].id)) return
@@ -193,12 +213,13 @@ export function PlaylistController() {
   }, [])
 
   // Targets persist across tapes: a tape inserted while some are set is
-  // ordered by them right away (baseQueue changes once per insert).
+  // ordered by them right away. Keyed on the insert (not baseQueue: the flip
+  // after the mixtape ran out replaces baseQueue, and must keep the subgenres).
   useEffect(() => {
-    if (baseQueue.length === 0) return
-    const { filters: targets } = usePlayerStore.getState()
+    const { filters: targets, baseQueue: pool } = usePlayerStore.getState()
+    if (insertSeq === 0 || pool.length === 0) return
     if (hasFilters(targets)) applyAll(targets, [])
-  }, [baseQueue, applyAll])
+  }, [insertSeq, applyAll])
 
   // Live re-sort: while a target is set, re-order the upcoming tracks as new
   // analyses for THIS tape arrive. A drag right after the sliders unlock used
@@ -209,6 +230,14 @@ export function PlaylistController() {
   // mid-play changes reach MusicKit at the next track boundary (queueDirty).
   const subgenresRef = useRef(subgenres)
   useEffect(() => { subgenresRef.current = subgenres }, [subgenres])
+
+  // A side ended with a fresh shuffle waiting (the mixtape ran out, or the
+  // demo's side B): order it by the current subgenres + targets, so NEXT shows
+  // what the flip will really start with.
+  useEffect(() => {
+    if (!restartBase || restartQueue) return
+    applyAll(usePlayerStore.getState().filters, subgenresRef.current)
+  }, [restartBase, restartQueue, applyAll])
   const pendingRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const appliedRef = useRef({ tape: '', known: '' })
   useEffect(() => () => { if (pendingRef.current) clearTimeout(pendingRef.current) }, [])
