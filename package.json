@@ -9,7 +9,8 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "check:token": "node --experimental-strip-types scripts/check-token.ts",
-    "check:side": "node --experimental-strip-types scripts/check-side.ts"
+    "check:side": "node --experimental-strip-types scripts/check-side.ts",
+    "encode:tape-art": "node scripts/encode-tape-art.mjs"
   },
   "dependencies": {
     "@react-three/fiber": "9.8.2",
@@ -33,6 +34,8 @@
     "eslint-plugin-react-hooks": "^7.0.1",
     "eslint-plugin-react-refresh": "^0.4.24",
     "globals": "^16.5.0",
+    "ktx2-encoder": "^0.6.0",
+    "pngjs": "^7.0.0",
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.48.0",
     "vite": "^7.3.1"

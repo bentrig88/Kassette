@@ -28,6 +28,7 @@ api/
 scripts/
   check-token.ts      `npm run check:token` — checks for the token signer + the client's token test (throwaway key)
   check-side.ts       `npm run check:side` — checks for the side math (lib/tapeSide.ts) and the store migration (lib/playerPersist.ts)
+  encode-tape-art.mjs `npm run encode:tape-art` — GPU-compresses the 8 body artworks to src/assets/tapes/ktx2/*.ktx2 (UASTC; needs macOS sips + devDeps ktx2-encoder, pngjs)
 src/
   types/
     musickit.d.ts       MusicKit v3 type declarations (custom, not @types/musickit-js)
@@ -119,6 +120,8 @@ src/
       cassette-reel-left.svg
       cassette-reel-right.svg
       cassetteAssets.ts             Imports + genreBodyMap (genre → body WebP)
+      bodyArtKtx2.ts                Body WebP URL → its KTX2 copy (the 3D tapes' GPU texture); NOT in cassetteAssets, whose every export the loading screen preloads as an image
+      ktx2/cassette*-body-flat.ktx2 GPU-compressed artworks (generated — npm run encode:tape-art)
     player/
       player-*.svg / player-*.png   32 player UI assets
       playerAssets.ts
@@ -430,6 +433,7 @@ Eagerly preloads all player, cassette, scene, and auth images during the loading
 ### Vite build (`vite.config.ts`)
 - `build.rollupOptions.output.manualChunks` vendor split: `react`/`framer`/`lottie-react`/`zustand` into separate chunks.
 - `resolve.alias` maps `lottie-web` → `lottie_light.min.js` (tree-shaken build).
+- `optimizeDeps.exclude` keeps three's `KTX2Loader` out of dev pre-bundling: it finds its Basis transcoder next to itself (`new URL(…, import.meta.url)`), which would 404 from `.vite/deps`. The build emits the transcoder as hashed assets (js 15 KB + wasm ~250 KB compressed) on its own.
 - MusicKit CDN `<script>` in `index.html` has `defer`.
 
 ---
@@ -440,8 +444,9 @@ npm run dev      # start dev server (http://localhost:5173)
 npm run build    # production build
 npm run check:token  # token signer + client token checks (Node type stripping)
 npm run check:side   # side math + store migration checks
+npm run encode:tape-art  # re-encode the 3D tapes' KTX2 artworks after changing a body webp
 ```
-DEV only: `?side-ms=<ms>` shortens every side (e.g. `/?try&side-ms=90000` = 3 previews a side; `/?side-ms=600000` = 10-minute sides signed in).
+DEV only: `?ktx2=off` puts the webp artworks on the GPU as before (A/B checks). `?side-ms=<ms>` shortens every side (e.g. `/?try&side-ms=90000` = 3 previews a side; `/?side-ms=600000` = 10-minute sides signed in).
 
 ---
 
@@ -587,6 +592,7 @@ To regenerate the flat WebP after a Figma design change:
 node scripts/flatten-cassette-body.mjs
 ```
 Script reads SVGs from `src/assets/tapes/`, composites them at 2× (1100×684px) using `sips`, and writes `cassette-body-flat.webp`.
+Then run `npm run encode:tape-art` so the 3D tapes' GPU-compressed copy (`src/assets/tapes/ktx2/`) matches.
 
 ### Genre → style mapping
 `src/assets/tapes/cassetteAssets.ts` is the single source of truth for which body PNG each genre uses:
@@ -734,7 +740,7 @@ Spec: `docs/superpowers/specs/2026-11-27-auth-hero-3d-design.md`. The auth scree
 
 ## 3D Genre Tapes
 Spec: `docs/superpowers/specs/2026-11-27-genre-tapes-3d-design.md`. The 8 genre tapes are 3D in the carousel, in the player bay, and during the insert flight between them. Test without signing in: `/?player-preview`.
-- **Looks (hybrid):** `TapeModel variant="genre"` + `tape3d/genreLooks.ts` (`useGenreLook`). Opaque designs: the genre's flattened artwork is projected onto both faces via a `uv1` channel (`addArtUV`; side B mirrored), edges/hole walls use a colour sampled from the artwork's shell margin, the sticker (`.ct-sticker` layout) is a canvas decal on side A (12 px/mm: ~0.9 MB of GPU memory each with mipmaps — 20 px/mm was 2.3 MB). Only the bay tape (`useGenreLook(c, { sideB: true })`) also builds the side-B sticker; the carousel and flight never show side B. Per canvas: a carousel tape ≈ 4.8 MB (its 1115×700 artwork is 4 of that), bay ≈ 8 MB, flight ≈ 7 MB. Genre faces are FLAT — no mouldings, label rim, footage scale or 3D screws: the artwork prints its own (3D screws over printed ones never lined up).
+- **Looks (hybrid):** `TapeModel variant="genre"` + `tape3d/genreLooks.ts` (`useGenreLook`). Opaque designs: the genre's flattened artwork is projected onto both faces via a `uv1` channel (`addArtUV`; side B mirrored), edges/hole walls use a colour sampled from the artwork's shell margin, the sticker (`.ct-sticker` layout) is a canvas decal on side A (12 px/mm: ~0.9 MB of GPU memory each with mipmaps — 20 px/mm was 2.3 MB). Only the bay tape (`useGenreLook(c, { sideB: true })`) also builds the side-B sticker; the carousel and flight never show side B. **The artwork goes to the GPU compressed:** `loadArt` loads its KTX2 copy (`bodyArtKtx2`; Basis UASTC + Zstandard, mipmaps, 1116×700 — block formats need a multiple of 4 — encoded Y-flipped so it maps like the flipY'd webp) through ONE `KTX2Loader`, whose format support is read from a throwaway WebGL2 context (the canvases share the GPU, and `preloadGenreArt` runs before any exists); the texture is shared by the carousel, flight and bay canvases. It transcodes to ASTC 4×4 / BC7 / ETC2 EAC (alpha kept for the clear shells and `alphaTest`): 1.0 MB with mipmaps instead of 4.0 as RGBA. Any KTX2 failure falls back to the webp texture. The webp is still loaded: the 2D tapes show it and the shell is measured from its alpha. UASTC was chosen over ETC1S: same GPU memory, identical look (ETC1S blocks visibly on Pop's holographic streaks at 1:1), but ~5 MB of .ktx2 on a first visit vs ~1.4 MB. Per canvas: a carousel tape ≈ 1.9 MB (was 8.7 before the sticker + KTX2 work), bay ≈ 5.2 MB, flight ≈ 4.3 MB. Genre faces are FLAT — no mouldings, label rim, footage scale or 3D screws: the artwork prints its own (3D screws over printed ones never lined up).
 - **Shell cut to each artwork (`artTemplate.ts` → `genreShell.ts`):** the 8 designs are NOT on one template (hub holes differ ±1 mm in position, 5.4–6.6 mm in radius; windows, outlines, bottom holes differ too). On load each artwork's alpha is measured (~20–40 ms): outline (traced, Douglas–Peucker), hubs (round holes: square bbox + ~π/4 fill, largest each side), window (bbox of the openings between the hubs — a printed glare streak can split it), other holes (traced). The shell is extruded from that, holes inset by the bevel (`GENRE_BEVEL`) so at the face they match the print and the rounded lip runs down INTO the hole; hubs/packs sit at the measured centres; art faces use `alphaTest` 0.5. Clear shells only cut the hub holes (the art alpha does the rest). Cached per artwork; the carousel canvas waits for all 8 (`preloadGenreArt()`) before replacing the DOM tapes, so nothing flashes grey. Before this, holes from the old red template showed light rings (the art's transparent pixels on an opaque face) and sat up to 1.7 mm off. Folk (`cassette5`, clear) and Pop (`cassette8`, holographic — iridescence) — keyed by ARTWORK in `CLEAR_ART`: hollow shell with single-surface see-through faces whose transparency is the artwork's own alpha (labels opaque, plastic ~50%), clear side walls, interior rollers / pressure pad / tape path placed where the artworks show them; no raised mouldings.
 - **Lighting gotcha:** with the narrow stage lens every flat face reflects a near-axis light uniformly — a key near the view axis filmed dark printed shells grey (black → #9b948d). Stage key/fill sit well off-axis and art faces use low specular (`specularIntensity` 0.45, clearcoat 0.12): black now renders ≈ the artwork's black.
 - **One light rig (`tape3d/stageLights.tsx`, `StageLights`)** for carousel, flight and bay (the hand-offs depend on identical lighting). Shadow frustum fitted tight: `follow` (bay, flight) rides with the tape (~0.06 mm/texel); the carousel fits the viewport's slab. The old fixed ±320 mm frustum stair-stepped the shadows inside the hub holes.
