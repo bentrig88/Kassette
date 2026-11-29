@@ -48,6 +48,7 @@ class BayBoundary extends Component<{ children: ReactNode; fallback: ReactNode }
   render() { return this.state.failed ? this.props.fallback : this.props.children }
 }
 import { TrackDisplay } from './TrackDisplay'
+import { TapeCounter } from './TapeCounter'
 
 // dB meter tick positions: y offset relative to db frame top (frame is at player y=45)
 const DB_TICKS = [
@@ -600,6 +601,9 @@ export function CassettePlayer() {
 
       {/* ── LOGO (bottom-left) ──────────────────────────── */}
       <img src={logoUrl} alt="Kassette" className="np-logo" />
+
+      {/* ── TAPE COUNTER (bottom-right, mirrors the logo) ── */}
+      <TapeCounter onPress={playReg} />
 
       {/* ── LEFT PANEL: dB Meter + Volume ───────────────── */}
       {/* dB meter */}
