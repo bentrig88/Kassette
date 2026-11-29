@@ -5,7 +5,7 @@
  * Run: npm run check:keys
  */
 import assert from 'node:assert/strict'
-import { deckKeyAction, holdRelease } from '../src/lib/deckKeys.ts'
+import { createFocusTracker, deckKeyAction, deckKeyRepeat, holdRelease } from '../src/lib/deckKeys.ts'
 import type { KeyInfo, KeyTarget } from '../src/lib/deckKeys.ts'
 
 let count = 0
@@ -79,6 +79,56 @@ check('hold release', () => {
   assert.equal(holdRelease('f'), 'ff')
   assert.equal(holdRelease('R'), 'rewind')
   assert.equal(holdRelease(' '), null)
+})
+
+check('a held deck key is swallowed, not run again', () => {
+  assert.equal(deckKeyRepeat(k(' ', { repeat: true }), el('button'), false), 'space')
+  assert.equal(deckKeyRepeat(k('Enter', { repeat: true }), null, false), 'enter')
+  assert.equal(deckKeyRepeat(k(' ', { repeat: true }), el('button', { focusVisible: true }), false), null) // the control's own key
+  assert.equal(deckKeyRepeat(k(' '), null, false), null) // not a repeat
+  assert.equal(deckKeyRepeat(k('ArrowRight', { repeat: true }), null, false), null) // arrows repeat as actions
+  assert.equal(deckKeyRepeat(k(' ', { repeat: true, metaKey: true }), null, false), null)
+})
+
+check('a real KeyboardEvent (fields on its prototype) is read correctly', () => {
+  class FakeKeyboardEvent {
+    #key: string
+    #repeat: boolean
+    constructor(key: string, repeat: boolean) { this.#key = key; this.#repeat = repeat }
+    get key() { return this.#key }
+    get repeat() { return this.#repeat }
+    get metaKey() { return false }
+    get ctrlKey() { return false }
+    get altKey() { return false }
+  }
+  assert.equal(deckKeyAction(new FakeKeyboardEvent(' ', false), null, false), 'space')
+  assert.equal(deckKeyRepeat(new FakeKeyboardEvent(' ', true), el('button'), false), 'space')
+})
+
+check('focus tracker: a clicked control is mouse-focused, a Tabbed one is not', () => {
+  const t = createFocusTracker<string>()
+  t.pointerDown(null); t.focusIn('play')
+  assert.equal(t.pointerFocused('play'), true)
+  t.keyDown('Tab'); t.focusIn('reset')
+  assert.equal(t.pointerFocused('reset'), false)
+})
+
+check('focus tracker: coming back to the window keeps a click a click', () => {
+  const t = createFocusTracker<string>()
+  t.pointerDown(null); t.focusIn('play')
+  t.windowBlur('play'); t.focusIn('play') // the browser re-fires focusin on return
+  assert.equal(t.pointerFocused('play'), true)
+  t.keyDown('Tab'); t.focusIn('pause')
+  t.windowBlur('pause'); t.focusIn('pause')
+  assert.equal(t.pointerFocused('pause'), false)
+})
+
+check('focus tracker: clicking the control that already has focus', () => {
+  const t = createFocusTracker<string>()
+  t.keyDown('Tab'); t.focusIn('play')
+  assert.equal(t.pointerFocused('play'), false)
+  t.pointerDown('play') // no focusin: it already had focus
+  assert.equal(t.pointerFocused('play'), true)
 })
 
 console.log(`ok ${count} checks`)

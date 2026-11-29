@@ -105,6 +105,11 @@ export function CassettePlayer() {
   currentCassetteRef.current = currentCassette
   const currentTrackIndexRef = useRef(currentTrackIndex)
   currentTrackIndexRef.current = currentTrackIndex
+  // A start (setQueue + play) is in flight. Until the player reports loading
+  // the store still says stopped, so a second PLAY / Space in that gap would
+  // issue a second setQueue on top of the first — one of MusicKit's
+  // state-machine traps (see CLAUDE.md).
+  const startingRef = useRef(false)
 
   const tickRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
@@ -237,13 +242,17 @@ export function CassettePlayer() {
       // Fresh start from stopped: sync MusicKit to our (possibly subgenre-filtered)
       // queue and play from the current track. playQueueFrom does setQueue+play
       // (no stop() — which would confuse MusicKit and silently fail).
+      if (startingRef.current) return
+      startingRef.current = true
       setPendingPlay(true)
       const q = queuedTracksRef.current.length > 0
         ? queuedTracksRef.current
         : (currentCassetteRef.current?.tracks ?? [])
-      const started = await playQueueFrom(q, currentTrackIndexRef.current, sideEndOf(usePlayerStore.getState()))
-      // Nothing to play (empty/stale window) — don't leave the button latched.
-      if (!started) setPendingPlay(false)
+      try {
+        const started = await playQueueFrom(q, currentTrackIndexRef.current, sideEndOf(usePlayerStore.getState()))
+        // Nothing to play (empty/stale window) — don't leave the button latched.
+        if (!started) setPendingPlay(false)
+      } finally { startingRef.current = false }
     } catch (e) { setPendingPlay(false); console.error(e) }
   }
 
@@ -515,10 +524,12 @@ export function CassettePlayer() {
     setCurrentTrackIndex(start)
     setCurrentTime(0)
     setPendingPlay(true)
+    startingRef.current = true
     try {
       const started = await playQueueFrom(q, start, sideEndIndex(q, start, fresh.sideMs))
       if (!started) setPendingPlay(false)
     } catch (e) { setPendingPlay(false); console.error(e) }
+    finally { startingRef.current = false }
   }
   // The MusicKit event handlers are registered once per insert: they reach
   // the current endSide through this ref.
