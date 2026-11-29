@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "check:token": "node --experimental-strip-types scripts/check-token.ts"
+    "check:token": "node --experimental-strip-types scripts/check-token.ts",
+    "check:side": "node --experimental-strip-types scripts/check-side.ts"
   },
   "dependencies": {
     "@react-three/fiber": "9.8.2",

@@ -11,6 +11,7 @@ import {
 } from './textures'
 import type { ArtTemplate } from './artTemplate'
 import { genreShell } from './genreShell'
+import { PACK_MAX, PACK_MIN } from '../../lib/tapeSide'
 
 /**
  * Procedural compact cassette (mm units, faces at z = ±HALF_T).
@@ -77,8 +78,7 @@ const HEAD_EDGE = { w: 64, h: 2 * (HALF_T - 0.9) }
 
 // Tape packs: total tape area is conserved, so r_left² + r_right² is constant.
 const HUB_R = 8.6
-const PACK_MIN = 9.2
-const PACK_MAX = 19.5
+// PACK_MIN / PACK_MAX come from lib/tapeSide (the tape counter uses the same curve).
 const TAPE_WIDTH = 3.81
 // Linear tape speed (mm/s): ω = v / r, so the small pack spins faster — tuned
 // so a mid-sized pack turns ~90°/s like the 2D reels.
