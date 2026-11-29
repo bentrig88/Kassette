@@ -8,6 +8,7 @@ import { usePlayerStore } from '../store/playerStore'
 import { getPreviewPlayer } from './previewPlayer'
 import type { PreviewItem } from './previewPlayer'
 import { getDeveloperToken } from './developerToken'
+import { WINDOW, windowBounds } from '../lib/tapeSide'
 
 let configured = false
 
@@ -600,12 +601,13 @@ export function rebuildQueue(input: QueueRebuildInput): { queue: Track[]; curren
   }
 }
 
-// MusicKit is only ever handed this many tracks at a time.
-const WINDOW = 20
-
-/** The ids playQueueFrom(tracks, startIndex) would load (tracks without a cached MediaItem are skipped). */
-export function queueWindowIds(tracks: Track[], startIndex: number): string[] {
-  return tracks.slice(startIndex, startIndex + WINDOW).filter((t) => queueItem(t.id) !== undefined).map((t) => t.id)
+/**
+ * The ids playQueueFrom(tracks, startIndex, sideEnd) would load (tracks without
+ * a cached MediaItem are skipped). MusicKit is only ever handed WINDOW (20)
+ * tracks at a time, and never past the side's last song (`sideEnd`).
+ */
+export function queueWindowIds(tracks: Track[], startIndex: number, sideEnd: number = Infinity): string[] {
+  return tracks.slice(...windowBounds(startIndex, sideEnd)).filter((t) => queueItem(t.id) !== undefined).map((t) => t.id)
 }
 
 /**
@@ -626,13 +628,15 @@ export function windowInSync(actualIds: string[], expectedIds: string[]): boolea
  * Returns false when there was nothing to play (empty/stale window) so callers
  * can unlatch any pending-play UI state.
  */
-export async function playQueueFrom(tracks: Track[], startIndex: number): Promise<boolean> {
+export async function playQueueFrom(tracks: Track[], startIndex: number, sideEnd: number = Infinity): Promise<boolean> {
   // Any window re-issue synchronizes MusicKit with the current queue — pending
   // mid-play re-sort staleness (queueDirty) is moot from here on.
   usePlayerStore.getState().setQueueDirty(false)
   const music = getMusicKitInstance()
+  // Clipped at the side's last song, so MusicKit's own auto-advance stops
+  // there: its 'completed' then means the side is over (CassettePlayer).
   const items = tracks
-    .slice(startIndex, startIndex + WINDOW)
+    .slice(...windowBounds(startIndex, sideEnd))
     .map((t) => queueItem(t.id))
     .filter((item): item is MusicKit.MediaItem => item !== undefined)
   if (items.length === 0) return false

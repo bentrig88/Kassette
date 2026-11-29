@@ -1,18 +1,20 @@
 import { fetchDemoTapes } from '../services/demoTapes'
 import { getPreviewPlayer } from '../services/previewPlayer'
 import { playQueueFrom, primePlayback, registerPreviewItems, setPlayerMode } from '../services/appleMusic'
-import { usePlayerStore } from '../store/playerStore'
+import { sideEndOf, usePlayerStore } from '../store/playerStore'
 import { useMusicStore } from '../store/musicStore'
 
-/** Plays the inserted tape's last track from 28 s, to reach the tape's end quickly. */
+/** Plays the current side's last song from 28 s, to reach the side's end quickly. */
 async function jumpToEnd(): Promise<string> {
   const s = usePlayerStore.getState()
   const q = s.queuedTracks.length > 0 ? s.queuedTracks : (s.currentCassette?.tracks ?? [])
   if (q.length === 0) return 'no tape inserted'
+  const end = sideEndOf(s)
+  if (end < 0) return 'the side starts past the queue'
   primePlayback()
-  await playQueueFrom(q, q.length - 1)
+  await playQueueFrom(q, end, end)
   await getPreviewPlayer().seekToTime(28)
-  return `playing ${q[q.length - 1].name} from 0:28`
+  return `playing ${q[end].name} (side ${s.side}'s last song) from 0:28`
 }
 
 /**

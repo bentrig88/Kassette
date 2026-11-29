@@ -4,7 +4,8 @@ import { motion, useMotionValue, animate, AnimatePresence } from 'framer-motion'
 import type { AnimationPlaybackControls } from 'framer-motion'
 import { useMusicStore } from '../store/musicStore'
 import { usePlayerStore } from '../store/playerStore'
-import { loadCassetteQueue } from '../services/appleMusic'
+import { isPreviewMode, loadCassetteQueue } from '../services/appleMusic'
+import { SIDE_MS, demoSideMs } from '../lib/tapeSide'
 import { useKeyboardNav } from '../hooks/useKeyboardNav'
 import type { Cassette } from '../types/music'
 import { CassetteTapeBody } from './CassetteTapeBody'
@@ -15,6 +16,9 @@ import { carouselItems, setTapes3d, useTapes3d } from '../lib/tapes3d'
 // 3D genre tapes (lazy: three.js stays out of the main bundle). Until it has
 // drawn — or for good if WebGL / the chunk fails — the DOM tapes show.
 const CarouselTapes3D = lazy(() => import('./CarouselTapes3D'))
+
+/** DEV ONLY: `?side-ms=<ms>` shortens the sides, to reach a side's end quickly. */
+const DEV_SIDE_MS = import.meta.env.DEV ? Number(new URLSearchParams(window.location.search).get('side-ms')) || 0 : 0
 
 class Tapes3dBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false }
@@ -172,7 +176,9 @@ export function CassetteCarousel() {
       setInsertSourceRect({ top: rect.top, left: rect.left, width: rect.width, height: rect.height })
     }
     // React 18 batches these into one render
-    insertCassette(cassette)
+    // A side: 45:00 signed in; try-it mode makes the demo tape exactly two sides.
+    const sideMs = DEV_SIDE_MS > 0 ? DEV_SIDE_MS : (isPreviewMode() ? demoSideMs(cassette.tracks) : SIDE_MS)
+    insertCassette(cassette, sideMs)
     setQueuedTracks(shuffled)
     setBaseQueue(shuffled) // keep the full shuffled queue for subgenre re-filtering
   }

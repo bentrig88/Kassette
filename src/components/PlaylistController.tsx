@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { usePlayerStore } from '../store/playerStore'
+import { deckQueue, usePlayerStore } from '../store/playerStore'
+import { remapSideStart } from '../lib/tapeSide'
 import { orderByFilters, rebuildQueue, hasFilters } from '../services/appleMusic'
 import type { FilterTargets } from '../services/appleMusic'
 import { getTapeNormalizer, isFreeTempo } from '../services/featureNormalize'
@@ -162,7 +163,8 @@ export function PlaylistController() {
       playbackState: s.playbackState,
       pool,
       subgenres: subs,
-      keepNow: opts.keepNow,
+      // A side that has ended stays ended: only what follows it changes.
+      keepNow: opts.keepNow || s.sideEnded,
       sort: (candidates) => {
         const order = orderByFilters(candidates, s.featuresMap, targets, norm)
         usedBand = order.band
@@ -173,11 +175,16 @@ export function PlaylistController() {
     // Same order as before (e.g. a live re-sort that changed nothing): leave
     // the queue alone, so MusicKit's window isn't flagged stale for nothing.
     if (idx === s.currentTrackIndex && queue.length === s.queuedTracks.length && queue.every((t, i) => t.id === s.queuedTracks[i].id)) return
-    s.setQueuedTracks(queue)
     // Rebuilt: re-point to the new first track (the next Play re-syncs
     // MusicKit via playQueueFrom). Kept: the history may have shrunk (unheard
-    // tracks went back into the candidates), so the current index moves too.
-    s.setCurrentTrackIndex(idx)
+    // tracks went back into the candidates), so the current index moves too —
+    // and so does the side's first song (set in the same update, so the side's
+    // end is never computed from a half-applied queue).
+    usePlayerStore.setState({
+      queuedTracks: queue,
+      currentTrackIndex: idx,
+      sideStart: rebuiltNow ? 0 : remapSideStart(deckQueue(s), s.sideStart, s.currentTrackIndex, queue, idx),
+    })
     // Re-sorted after playback started: MusicKit's internal window still
     // holds the old order. Flag it; the next track boundary re-issues the
     // window from the fresh queue (see onNowPlayingChange in CassettePlayer).

@@ -1,7 +1,8 @@
 import { Component, Suspense, lazy, useEffect, useLayoutEffect, useRef, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { motion, useMotionValue, useTransform, animate } from 'framer-motion'
-import { usePlayerStore } from '../store/playerStore'
+import { deckQueue, sideEndOf, usePlayerStore } from '../store/playerStore'
+import { otherSide, sidePositionMs } from '../lib/tapeSide'
 import { useMusicStore } from '../store/musicStore'
 import { getMusicKitInstance, getPlaybackElement, isPreviewMode, playQueueFrom, primePlayback, queueWindowIds, windowInSync } from '../services/appleMusic'
 import { playbackStates } from '../lib/playbackStates'
@@ -81,6 +82,11 @@ export function CassettePlayer() {
   const setCurrentTrackIndex = usePlayerStore((s) => s.setCurrentTrackIndex)
   const setCurrentTime       = usePlayerStore((s) => s.setCurrentTime)
   const setDuration          = usePlayerStore((s) => s.setDuration)
+  const side                 = usePlayerStore((s) => s.side)
+  const sideEnded            = usePlayerStore((s) => s.sideEnded)
+  const flipping             = usePlayerStore((s) => s.flipping)
+  const restartQueue         = usePlayerStore((s) => s.restartQueue)
+  const sideEnd              = usePlayerStore(sideEndOf)
 
   const isPlaying = playbackState === 'playing'
 
@@ -117,14 +123,21 @@ export function CassettePlayer() {
         // to start audio — don't leave Play latched over silence.
         if (isPreviewMode()) setPendingPlay(false)
       }
-      else if (state === states.loading || state === states.waiting) { setPlaybackState('loading'); setPendingPlay(true) }
+      else if (state === states.loading || state === states.waiting) {
+        setPlaybackState('loading')
+        // A side that has ended stays stopped: endSide's stop may land just
+        // after the player started loading a song past the side's end.
+        if (!usePlayerStore.getState().sideEnded) setPendingPlay(true)
+      }
       else if (state === states.completed) {
         setPlaybackState('stopped')
-        const q = queuedTracksRef.current.length > 0 ? queuedTracksRef.current : (currentCassetteRef.current?.tracks ?? [])
+        // The window ended. Windows stop at the side's last song, so with no
+        // next song on this side the side is over (clunk, flip prompt).
+        const s = usePlayerStore.getState()
         const nextIdx = currentTrackIndexRef.current + 1
-        if (nextIdx < q.length) playQueueFrom(q, nextIdx).catch(() => {})
-        // Try-it mode: the demo tape is over — App shows the sign-up card.
-        else if (isPreviewMode()) { setPendingPlay(false); usePlayerStore.getState().setTapeEnded(true) }
+        const end = sideEndOf(s)
+        if (nextIdx <= end) playQueueFrom(deckQueue(s), nextIdx, end).catch(() => {})
+        else endSideRef.current({ stopMusic: false })
       }
     }
 
@@ -145,15 +158,19 @@ export function CassettePlayer() {
       if (store.queueDirty) {
         store.setQueueDirty(false)
         const intendedIdx = currentTrackIndexRef.current + 1
+        const end = sideEndOf(store)
+        // The stale window ran past the side's (re-sorted) end: the side is
+        // over — re-issuing an empty window would leave the stale song playing.
+        if (nowId && intendedIdx > end) { endSideRef.current({ stopMusic: true }); return }
         const intended = q[intendedIdx]
         if (intended && nowId) {
           const items = music.queue.items
           const at = items.findIndex((it) => it.id === nowId)
           const actual = at >= 0 ? items.slice(at).map((it) => it.id) : []
-          if (!windowInSync(actual, queueWindowIds(q, intendedIdx))) {
+          if (!windowInSync(actual, queueWindowIds(q, intendedIdx, end))) {
             setCurrentTrackIndex(intendedIdx)
             setCurrentTime(0)
-            playQueueFrom(q, intendedIdx).catch(() => {})
+            playQueueFrom(q, intendedIdx, end).catch(() => {})
             return // the re-issued window's first track is marked played when it starts
           }
         }
@@ -196,6 +213,7 @@ export function CassettePlayer() {
 
   async function handlePlay() {
     primePlayback() // synchronous, inside the click: try-it mode unlocks its audio here
+    if (usePlayerStore.getState().sideEnded) return
     try {
       const music = getMusicKitInstance()
       if (playbackState === 'playing') { music.stop(); return }
@@ -207,7 +225,7 @@ export function CassettePlayer() {
       const q = queuedTracksRef.current.length > 0
         ? queuedTracksRef.current
         : (currentCassetteRef.current?.tracks ?? [])
-      const started = await playQueueFrom(q, currentTrackIndexRef.current)
+      const started = await playQueueFrom(q, currentTrackIndexRef.current, sideEndOf(usePlayerStore.getState()))
       // Nothing to play (empty/stale window) — don't leave the button latched.
       if (!started) setPendingPlay(false)
     } catch (e) { setPendingPlay(false); console.error(e) }
@@ -225,16 +243,32 @@ export function CassettePlayer() {
 
   function handleNextTrack() {
     primePlayback()
+    const s = usePlayerStore.getState()
+    if (s.sideEnded) return
     const q = queuedTracksRef.current.length > 0 ? queuedTracksRef.current : (currentCassetteRef.current?.tracks ?? [])
     const nextIdx = currentTrackIndexRef.current + 1
-    if (nextIdx < q.length) playQueueFrom(q, nextIdx).catch(() => {})
+    const end = sideEndOf(s)
+    // NEXT on the side's last song winds to the end of the side.
+    if (nextIdx > end) { endSide({ stopMusic: true }); return }
+    playQueueFrom(q, nextIdx, end).catch(() => {})
   }
 
   function handlePrevTrack() {
     primePlayback()
+    const s = usePlayerStore.getState()
     const q = queuedTracksRef.current.length > 0 ? queuedTracksRef.current : (currentCassetteRef.current?.tracks ?? [])
-    const prevIdx = currentTrackIndexRef.current - 1
-    if (prevIdx >= 0) playQueueFrom(q, prevIdx).catch(() => {})
+    const cur = currentTrackIndexRef.current
+    if (s.sideEnded) {
+      // At the side's end PREV replays its last song (the queue is untouched,
+      // also while a restart is pending — that's dropped and re-decided).
+      s.setSide({ sideEnded: false, restartBase: null, restartQueue: null })
+      s.setTapeEnded(false)
+      playQueueFrom(q, cur, sideEndOf(usePlayerStore.getState())).catch(() => {})
+      return
+    }
+    const prevIdx = cur - 1
+    // Never back onto the previous side: its first song just restarts.
+    if (prevIdx >= s.sideStart) playQueueFrom(q, prevIdx, sideEndOf(s)).catch(() => {})
     else { try { getMusicKitInstance().seekToTime(0) } catch {/* */} }
   }
 
@@ -304,19 +338,54 @@ export function CassettePlayer() {
       const el = getAudioEl(); if (el) el.muted = false
     })
   }
-  async function handleEject() {
-    setPendingPlay(false)
-    // Hard-cancel any in-flight rewind WITHOUT the usual seek: kill the rAF,
-    // silence the SFX loop, and unmute — otherwise the unmute (which lives in
-    // stopFB's guarded SFX callback) never runs and audio stays muted.
+  // Hard-cancel any in-flight rewind WITHOUT the usual seek: kill the rAF,
+  // silence the SFX loop, and unmute — otherwise the unmute (which lives in
+  // stopFB's guarded SFX callback) never runs and audio stays muted. The reels
+  // go back to normal too (the later mouseup finds no rewind to release).
+  function cancelRewind() {
     if (fbRafRef.current !== null) { cancelAnimationFrame(fbRafRef.current); fbRafRef.current = null }
+    if (fbPressRef.current) setReelModifier(0)
     fbPressRef.current = null
     rewindSFX.cancel()
     const el = getAudioEl(); if (el) el.muted = false
+  }
+
+  async function handleEject() {
+    setPendingPlay(false)
+    cancelRewind()
     stopFF()
     try { getMusicKitInstance().stop() } catch {/* */}
     ejectCassette()
   }
+
+  /**
+   * The side played to its end (its last song finished, NEXT on it, or a stale
+   * window ran past it): release F.F / REWIND, stop, freeze the position at
+   * the side's end and clunk. PLAY then flips the tape.
+   */
+  function endSide({ stopMusic }: { stopMusic: boolean }) {
+    const s = usePlayerStore.getState()
+    if (s.sideEnded || s.flipping) return
+    stopFF()
+    cancelRewind()
+    // Stopped on the next tick: called from nowPlayingItemDidChange, a stop()
+    // made inside the event is undone by the player's own start that follows it.
+    if (stopMusic) {
+      setTimeout(() => {
+        if (!usePlayerStore.getState().sideEnded) return // already on the next side
+        try { getMusicKitInstance().stop() } catch {/* */}
+        setPendingPlay(false)
+      }, 0)
+    }
+    setPendingPlay(false)
+    const end = sideEndOf(s)
+    s.setSide({ sideEnded: true, endedPosMs: sidePositionMs(deckQueue(s), s.sideStart, end, Infinity) })
+    playEject()
+  }
+  // The MusicKit event handlers are registered once per insert: they reach
+  // the current endSide through this ref.
+  const endSideRef = useRef(endSide)
+  useEffect(() => { endSideRef.current = endSide })
 
   const insertSourceRect = usePlayerStore((s) => s.insertSourceRect)
   const tapes3d = useTapes3d((s) => s.enabled)
@@ -370,14 +439,16 @@ export function CassettePlayer() {
     return { bpm: isFreeTempo(currentFeatures) ? null : currentFeatures.bpm, energy: norm.normalize(currentFeatures).energy }
   }, [currentFeatures, currentCassette])
   const bars = useVUMeter(isPlaying, isPreviewMode() && !DEV_VU_MODEL ? previewAnalyser : undefined, vuMusic)
-  let nextTrack = displayQueue[currentTrackIndex + 1]
+  // At a side's end NEXT shows the next side's first song (after the mixtape
+  // ran out: the fresh shuffle's first).
+  let nextTrack = (sideEnded ? restartQueue?.[0] : undefined) ?? displayQueue[currentTrackIndex + 1]
   // While MusicKit drives playback its internal 20-track window may hold a
   // pre-re-sort order — show ITS actual next item so the NEXT line never lies.
   // Exception: queueDirty means a mid-play re-sort is pending and the next
   // track boundary will re-issue the window from OUR queue, so the sorted
   // queue's next (the fallback above) is what will actually play. With no
   // internal next (window end) the fallback is likewise what plays next.
-  if (playbackState !== 'stopped' && !queueDirty) {
+  if (!sideEnded && playbackState !== 'stopped' && !queueDirty) {
     try {
       const mq = getMusicKitInstance().queue
       const item = mq.items[mq.position + 1]
@@ -652,6 +723,9 @@ export function CassettePlayer() {
         currentTime={currentTime}
         duration={duration}
         progress={progress}
+        nextLabel={sideEnded || currentTrackIndex >= sideEnd ? `NEXT · SIDE ${otherSide(side)}` : 'NEXT'}
+        endedSide={sideEnded ? side : null}
+        endPrompt={!flipping}
       />
 
       {/* ── Button Guard Text Labels ─────────────────────── */}
