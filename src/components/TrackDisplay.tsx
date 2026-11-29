@@ -5,6 +5,7 @@ import { TrackScreen } from './TrackScreen'
 import { isPreviewMode } from '../services/appleMusic'
 import type { Track } from '../types/music'
 import type { TrackFeatures } from '../services/featureCache'
+import type { Side } from '../lib/tapeSide'
 
 interface Props {
   currentTrack: Track | undefined
@@ -12,13 +13,19 @@ interface Props {
   currentTime: number
   duration: number
   progress: number
+  /** NEXT column heading. */
+  nextLabel: string
+  /** The side that played to its end (null: not ended). */
+  endedSide: Side | null
+  /** Show the blinking PRESS PLAY TO FLIP (hidden while the tape flips). */
+  endPrompt: boolean
 }
 
 /**
  * Owns the featuresMap subscription + normalizer so the player shell doesn't
  * re-render on every analyzed track. Renders the shared now/next LCD.
  */
-function TrackDisplayBase({ currentTrack, nextTrack, currentTime, duration, progress }: Props) {
+function TrackDisplayBase({ currentTrack, nextTrack, currentTime, duration, progress, nextLabel, endedSide, endPrompt }: Props) {
   const featuresMap = usePlayerStore((s) => s.featuresMap)
   const currentCassette = usePlayerStore((s) => s.currentCassette)
   // NRG / MOOD on the LCD use the same per-tape scale as the sliders.
@@ -42,6 +49,8 @@ function TrackDisplayBase({ currentTrack, nextTrack, currentTime, duration, prog
         : null}
       nowMetaFallback={currentFeatures?.unanalyzable ? 'NO PREVIEW' : undefined}
       tag={isPreviewMode() ? 'PREVIEW' : undefined}
+      nextLabel={nextLabel}
+      ended={endedSide ? { side: endedSide, prompt: endPrompt } : undefined}
       next={nextTrack ? { name: nextTrack.name, artistName: nextTrack.artistName } : null}
       nextMeta={nextFeatures && nextNorm
         ? { bpm: isFreeTempo(nextFeatures) ? null : nextFeatures.bpm, nrg: nextNorm.energy, mood: nextNorm.mood }

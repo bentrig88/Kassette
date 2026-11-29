@@ -1,5 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import { imgLine14 } from '../assets/player/playerAssets'
+import type { Side } from '../lib/tapeSide'
 
 export interface ScreenTrack {
   name: string
@@ -34,20 +35,24 @@ interface Props {
   nextMeta: ScreenMeta | null
   /** Small label beside NOW (try-it mode: PREVIEW). */
   tag?: string
+  /** NEXT column heading (default NEXT; `NEXT · SIDE B` when the next song is on the other side). */
+  nextLabel?: string
+  /** The side played to its end: NOW shows END OF SIDE A and, with `prompt`, a blinking PRESS PLAY TO FLIP. */
+  ended?: { side: Side; prompt: boolean }
 }
 
 /**
  * Presentational now/next LCD — the exact markup shared by CassettePlayer and
  * the loading-screen tape. No store access; all data comes in via props.
  */
-export function TrackScreen({ now, nowTime, nowDuration, nowProgress, nowMeta, nowMetaFallback, next, nextMeta, tag }: Props) {
+export function TrackScreen({ now, nowTime, nowDuration, nowProgress, nowMeta, nowMetaFallback, next, nextMeta, tag, nextLabel = 'NEXT', ended }: Props) {
   return (
     <div className="np-screen">
       <div className="np-screen-inner">
         {/* NEXT column */}
         <div className="np-screen-col np-screen-col--next">
           <div className="np-screen-header">
-            <span className="np-screen-label">NEXT</span>
+            <span className="np-screen-label">{nextLabel}</span>
           </div>
           {next ? (
             <>
@@ -77,14 +82,27 @@ export function TrackScreen({ now, nowTime, nowDuration, nowProgress, nowMeta, n
         <div className="np-screen-col np-screen-col--now">
           <div className="np-screen-header">
             <span className="np-screen-label">
-              NOW
+              {ended ? `SIDE ${ended.side}` : 'NOW'}
               {tag && <span className="np-screen-tag">{tag}</span>}
             </span>
-            {now && (
+            {ended ? (
+              <span className="np-screen-time">END</span>
+            ) : now && (
               <span className="np-screen-time">{formatTime(nowTime)} / {formatTime(nowDuration)}</span>
             )}
           </div>
-          {now ? (
+          {ended ? (
+            <>
+              <div className="np-screen-progress-track">
+                <div className="np-screen-progress-fill" style={{ width: '100%' }} />
+              </div>
+              <div className="np-screen-title">END OF SIDE {ended.side}</div>
+              {/* Hidden (not removed) while the tape flips, so the layout holds. */}
+              <div className={`np-screen-artist${ended.prompt ? ' np-screen-blink' : ''}`} style={ended.prompt ? undefined : { visibility: 'hidden' }}>
+                PRESS PLAY TO FLIP
+              </div>
+            </>
+          ) : now ? (
             <>
               <div className="np-screen-progress-track">
                 <div className="np-screen-progress-fill" style={{ width: `${nowProgress * 100}%` }} />
@@ -95,7 +113,9 @@ export function TrackScreen({ now, nowTime, nowDuration, nowProgress, nowMeta, n
           ) : (
             <div className="np-screen-idle">INSERT TAPE</div>
           )}
-          {nowMeta ? (
+          {ended ? (
+            <div className="np-screen-meta np-screen-meta--placeholder" />
+          ) : nowMeta ? (
             <div className="np-screen-meta">
               <span>{formatBpm(nowMeta.bpm)}</span>
               <img src={imgLine14} alt="" className="np-meta-sep" />

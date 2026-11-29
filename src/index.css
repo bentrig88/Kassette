@@ -2034,6 +2034,102 @@ input[type='range'] {
   z-index: 4;
 }
 
+/* Tape counter: bottom-right, opposite the logo (same right inset, centred on
+   its height) — a small screen in the main LCD's style, kept close to the
+   LCD's own text sizes so it doesn't pull focus from it, + RESET / AUTO-REV
+   printed above it. */
+.np-counter {
+  position: absolute;
+  left: 720px;
+  top: 470px;
+  width: 88px;
+  height: 24px;
+  box-sizing: border-box;
+  padding: 0 4px 0 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #231e1e;
+  border-radius: 3px;
+  box-shadow: inset 0 1px 2px rgba(0,0,0,.6);
+  z-index: 4;
+  font-family: 'Kode Mono', monospace;
+  color: #fff;
+}
+.np-counter-side {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1;
+  gap: 1px;
+}
+.np-counter-side-label {
+  font-size: 6px;
+  color: rgba(255,255,255,.6);
+  letter-spacing: .8px;
+}
+.np-counter-side-letter {
+  font-size: 10px;
+  font-weight: 700;
+}
+.np-counter-digits {
+  display: flex;
+  gap: 1.5px;
+}
+.np-counter-digit {
+  width: 9px;
+  font-weight: 700;
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+  background: linear-gradient(#141010, #2c2525 50%, #141010);
+  border-radius: 1.5px;
+  font-variant-numeric: tabular-nums;
+}
+.np-counter-labels {
+  position: absolute;
+  left: 720px;
+  top: 457px;
+  width: 88px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  z-index: 4;
+}
+.np-counter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font-family: 'Kode Mono', monospace;
+  font-weight: 700;
+  font-size: 8px;
+  line-height: 10px;
+  letter-spacing: .5px;
+  color: #000;
+  text-shadow: 0.5px 0.5px 0.5px rgba(0,0,0,0.25);
+}
+.np-counter-btn:focus-visible {
+  outline: 1px solid #000;
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+.np-counter-led {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #5b1015;
+  transition: background .15s, box-shadow .15s;
+}
+.np-counter-led--on {
+  background: #ff2a3a;
+  box-shadow: 0 0 4px #ff2a3a;
+}
+
 /* Generic label */
 .np-label {
   position: absolute;
@@ -2370,6 +2466,10 @@ input[type='range'] {
   align-self: flex-start;
 }
 .np-screen-artist--dim { opacity: 0.4; }
+/* End of a side: PRESS PLAY TO FLIP blinks like an LCD prompt */
+.np-screen-blink { animation: np-blink 1.1s steps(2, start) infinite; }
+@keyframes np-blink { to { visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) { .np-screen-blink { animation: none; } }
 
 .np-screen-progress-track {
   width: 100%;

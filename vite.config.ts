@@ -52,6 +52,10 @@ export default defineConfig(({ mode }) => ({
       'lottie-web': 'lottie-web/build/player/lottie_light.min.js',
     },
   },
+  // KTX2Loader finds its Basis transcoder next to itself (new URL(…,
+  // import.meta.url)): pre-bundled into .vite/deps that path would 404 in dev.
+  // The build emits the transcoder as hashed assets on its own.
+  optimizeDeps: { exclude: ['three/examples/jsm/loaders/KTX2Loader.js'] },
   build: {
     rollupOptions: {
       output: {
