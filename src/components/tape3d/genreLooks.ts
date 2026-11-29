@@ -81,7 +81,10 @@ function makeSticker(color: string, genre: string, tracks: number, letter: Side)
   const key = `${color}|${genre}|${tracks}|${letter}`
   const hit = stickerCache.get(key)
   if (hit) return hit
-  const px = 20 // per mm
+  // 12 px per mm covers the sharpest the sticker is ever drawn (a carousel
+  // tape on a 1440-px-tall Retina screen ≈ 11 device px/mm); mipmaps take it
+  // down from there. 20 px/mm cost 2.3 MB of GPU memory per sticker, now 0.9.
+  const px = 12
   const W = Math.round(STICKER.w * px), H = Math.round(STICKER.h * px)
   const c = document.createElement('canvas')
   c.width = W; c.height = H
@@ -131,8 +134,10 @@ function makeSticker(color: string, genre: string, tracks: number, letter: Side)
 /**
  * TapeLook for a genre cassette. Until its artwork has loaded + been measured
  * (instant once `preloadGenreArt` has resolved) it's a plain grey shell.
+ * `sideB`: also the side-B sticker — only the bay tape ever turns over, so
+ * the carousel and the flight don't upload one.
  */
-export function useGenreLook(cassette: Cassette): TapeLook {
+export function useGenreLook(cassette: Cassette, { sideB = false }: { sideB?: boolean } = {}): TapeLook {
   const url = genreBodyMap[cassette.genre]
   const art = useMemo(() => (url ? loadArt(url) : null), [url])
   const [, rerender] = useReducer((n: number) => n + 1, 0)
@@ -148,8 +153,8 @@ export function useGenreLook(cassette: Cassette): TapeLook {
   )
   // The same sticker on side B (seen when the bay tape is turned over).
   const stickerB = useMemo(
-    () => makeSticker(cassette.color, cassette.genre, cassette.tracks.length, 'B'),
-    [cassette.color, cassette.genre, cassette.tracks.length],
+    () => (sideB ? makeSticker(cassette.color, cassette.genre, cassette.tracks.length, 'B') : null),
+    [sideB, cassette.color, cassette.genre, cassette.tracks.length],
   )
   const clear = url ? CLEAR_ART[url] ?? null : null
   return useMemo(() => ({

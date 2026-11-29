@@ -2034,21 +2034,23 @@ input[type='range'] {
   z-index: 4;
 }
 
-/* Tape counter: bottom-right, the logo's mirror image (same top and size) — a
-   small screen in the main LCD's style + RESET / AUTO-REV printed above it. */
+/* Tape counter: bottom-right, opposite the logo (same right inset, centred on
+   its height) — a small screen in the main LCD's style, kept close to the
+   LCD's own text sizes so it doesn't pull focus from it, + RESET / AUTO-REV
+   printed above it. */
 .np-counter {
   position: absolute;
-  left: 688px;
-  top: 465px;
-  width: 120px;
-  height: 34.3px;
+  left: 720px;
+  top: 470px;
+  width: 88px;
+  height: 24px;
   box-sizing: border-box;
-  padding: 0 6px 0 9px;
+  padding: 0 4px 0 6px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   background: #231e1e;
-  border-radius: 4px;
+  border-radius: 3px;
   box-shadow: inset 0 1px 2px rgba(0,0,0,.6);
   z-index: 4;
   font-family: 'Kode Mono', monospace;
@@ -2062,33 +2064,33 @@ input[type='range'] {
   gap: 1px;
 }
 .np-counter-side-label {
-  font-size: 7px;
+  font-size: 6px;
   color: rgba(255,255,255,.6);
-  letter-spacing: 1px;
+  letter-spacing: .8px;
 }
 .np-counter-side-letter {
-  font-size: 15px;
+  font-size: 10px;
   font-weight: 700;
 }
 .np-counter-digits {
   display: flex;
-  gap: 2px;
+  gap: 1.5px;
 }
 .np-counter-digit {
-  width: 13px;
+  width: 9px;
   font-weight: 700;
-  font-size: 17px;
-  line-height: 22px;
+  font-size: 11px;
+  line-height: 16px;
   text-align: center;
   background: linear-gradient(#141010, #2c2525 50%, #141010);
-  border-radius: 2px;
+  border-radius: 1.5px;
   font-variant-numeric: tabular-nums;
 }
 .np-counter-labels {
   position: absolute;
-  left: 688px;
-  top: 449px;
-  width: 120px;
+  left: 720px;
+  top: 457px;
+  width: 88px;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -2097,7 +2099,7 @@ input[type='range'] {
 .np-counter-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   margin: 0;
   padding: 0;
   border: 0;
@@ -2105,8 +2107,8 @@ input[type='range'] {
   cursor: pointer;
   font-family: 'Kode Mono', monospace;
   font-weight: 700;
-  font-size: 9px;
-  line-height: 12px;
+  font-size: 8px;
+  line-height: 10px;
   letter-spacing: .5px;
   color: #000;
   text-shadow: 0.5px 0.5px 0.5px rgba(0,0,0,0.25);
@@ -2117,8 +2119,8 @@ input[type='range'] {
   border-radius: 2px;
 }
 .np-counter-led {
-  width: 5px;
-  height: 5px;
+  width: 4px;
+  height: 4px;
   border-radius: 50%;
   background: #5b1015;
   transition: background .15s, box-shadow .15s;

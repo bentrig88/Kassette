@@ -56,7 +56,7 @@ export default function BayTape3D({ cassette, reelSpeed, active }: { cassette: C
 
 function BayScene({ cassette, reelSpeed }: { cassette: Cassette; reelSpeed: number }) {
   const gl = useThree((s) => s.gl)
-  const look = useGenreLook(cassette)
+  const look = useGenreLook(cassette, { sideB: true })
   const group = useRef<THREE.Group>(null)
   const side = usePlayerStore((s) => s.side)
   const sign = side === 'B' ? -1 : 1
