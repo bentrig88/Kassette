@@ -27,6 +27,7 @@ api/
   token.ts            Vercel function GET /api/token: signs 30-day MusicKit developer tokens server-side (also reused by the dev route in vite.config.ts)
 scripts/
   check-token.ts      `npm run check:token` — checks for the token signer + the client's token test (throwaway key)
+  check-keys.ts       `npm run check:keys` — checks for the keyboard rules (lib/deckKeys.ts)
   check-side.ts       `npm run check:side` — checks for the side math (lib/tapeSide.ts) and the store migration (lib/playerPersist.ts)
   encode-tape-art.mjs `npm run encode:tape-art` — GPU-compresses the 8 body artworks to src/assets/tapes/ktx2/*.ktx2 (UASTC; needs macOS sips + devDeps ktx2-encoder, pngjs)
 src/
@@ -58,13 +59,14 @@ src/
     tapeQuality.ts      LO/MID/HI low-pass CUTOFF table (shared by useAudioFilter and the preview player)
     tapeSide.ts         Side A / Side B math (pure, Node-checked): SIDE_MS, sideEndIndex, sidePositionMs, demoSideMs, counterUnits/counterReading, windowBounds, remapSideStart, freshQueue, FLIP timings, PACK_MIN/MAX
     playerPersist.ts    playerStore's persisted shape + migratePlayer (version 3; pure, Node-checked)
+    deckKeys.ts         Keyboard rules (pure, Node-checked): deckKeyAction(event, focused element, deck covered) → action | null, holdRelease
     tapeCharacter.ts    LO/MID/HI tape character: HISS_GAIN, WOBBLE, TAPE_WOBBLE_ENABLED, wobbleRate()
     vuModel.ts          Signed-in VU motion from tempo + Energy: vuTarget() + vuStep() ballistics, VU_DEFAULT
     device.ts           isPhone() — coarse pointer + short side < 768 px (try-it mode's phone card)
     tokenShape.ts       isUsableToken() — JWT-shaped, exp > 1 min away, origin lock includes the page (guards against HTML/errors/wrong-site tokens)
     analysisJob.ts      One track's analysis (lookup → fetch → decode → worker → IndexedDB) + planAnalysis (unanalyzed first, then top-ups) + runAnalysisJobs (chunked, pipelined lookups)
   hooks/
-    useKeyboardNav.ts   Left/right arrow key navigation for carousel
+    useDeckKeys.ts      The keyboard: ← → Space Enter E S, hold F / R (carousel before insert, CassettePlayer after); releases a held F / R on blur / hidden tab
     useVUMeter.ts       Simulated animated VU meter bars
     useAudioFilter.ts   Web Audio low-pass filter for tape quality simulation
     usePreviewAnalysis.ts   Analyzes the inserted tape's previews from the playing track on; holds the background pass while it has work
@@ -444,6 +446,7 @@ npm run dev      # start dev server (http://localhost:5173)
 npm run build    # production build
 npm run check:token  # token signer + client token checks (Node type stripping)
 npm run check:side   # side math + store migration checks
+npm run check:keys   # keyboard rules checks
 npm run encode:tape-art  # re-encode the 3D tapes' KTX2 artworks after changing a body webp
 ```
 DEV only: `?ktx2=off` puts the webp artworks on the GPU as before (A/B checks). `?side-ms=<ms>` shortens every side (e.g. `/?try&side-ms=90000` = 3 previews a side; `/?side-ms=600000` = 10-minute sides signed in).
@@ -759,6 +762,9 @@ Spec: `docs/superpowers/specs/2026-11-28-side-ab-counter-design.md`; plan: `docs
 - **The mixtape runs out** (no song after the side) or **the demo's side B ends**: `endSide` puts a fresh shuffle in `restartBase`; PlaylistController orders it into `restartQueue` by the current subgenres + targets — synchronously, through the `orderRestart` function it registers in playerStore (it owns the subgenre selection), which endSide calls at once, because a hidden-tab auto-reverse flips before any effect could run — and re-orders it on any filter change while ended (the side stays ended), so NEXT already shows what the flip starts. The flip calls `restartMixtape` (heard history cleared). Signed-out try-it visitors get the sign-up card at side B's end instead of an auto-reverse; "Keep listening" then PLAY flips and restarts the demo.
 - **Counter** (`TapeCounter.tsx`): 88 × 24 dark screen at deck (720, 470) — opposite the logo (same right inset, centred on its height), its text kept near the main LCD's sizes (digits 11 px, labels 8 px) so it doesn't pull focus — with SIDE + letter and three digit cells; RESET (sets `counterMarkMs`) and AUTO-REV (LED, `aria-pressed`, persisted) printed above it. Reading = `counterUnits(pos/sideMs) − counterUnits(mark/sideMs)` wrapped to 0–999, where `counterUnits` is the packs' square-root curve scaled to 700 at a full side; the shown value chases the target (τ 0.12 s) so NEXT / PREV / the flip spin the wheels. Going back past a RESET wraps to 999.
 - **Not persisted:** the side and counter (an insert starts side A at 000); AUTO-REV is.
+
+## Keyboard control
+Spec: `docs/superpowers/specs/2026-11-29-keyboard-control-design.md`. ← → choose a tape / skip songs; Enter inserts (only when the Insert Tape button shows); Space = PLAY from stopped or a side's end (start / flip), PAUSE while playing or paused, nothing while loading; S stop; E eject; hold F / R = holding F.F / REWIND (only while playing). A key runs the button's own handler with its press (`pressedBtn`, 150 ms flash; held for F / R) and click sound. Rules (`lib/deckKeys.ts`, checked): nothing with Cmd / Ctrl / Alt (browser shortcuts), on auto-repeat (except arrows), in a text field, behind an `aria-modal` dialog or the loading screen (`.ls-root`), or during the flip; a focused slider keeps its arrows; a **keyboard-focused** button / link / checkbox / control role keeps Space and Enter — but a merely mouse-focused one doesn't (Chrome leaves a clicked button focused: Space after clicking PLAY would otherwise press PLAY again = stop). `useDeckKeys` tracks that itself with `createFocusTracker` (lib/deckKeys, checked): the input mode flips to pointer on `pointerdown` and to keyboard on Tab, and focus arriving in pointer mode is pointer focus; coming back to the window (which re-fires `focusin` on the same element) keeps what it was, and clicking the already-focused control makes it pointer-focused. `:focus-visible` can't tell, because Chrome marks the focused element focus-visible on the key-down before any listener runs. A held deck key's auto-repeats are swallowed (`deckKeyRepeat` → `preventDefault`), or the browser would re-arm a mouse-focused button and press it on key-up. Handled keys `preventDefault`. A held F / R is also released on window blur / hidden tab. A second PLAY / Space while a start (`setQueue` + `play`) is in flight is ignored (`startingRef` in CassettePlayer, also around the flip's start): the store still says stopped until the player reports loading, and a second `setQueue` on top of the first is a MusicKit state-machine trap. Buttons carry `title` ("PLAY · Space") + `aria-keyshortcuts`.
 
 ## Try-it Mode (no Apple Music account)
 Spec: `docs/superpowers/specs/2026-11-28-try-it-mode-design.md`; plan: `docs/superpowers/plans/2026-11-28-try-it-mode.md`. Visitors without Apple Music try the real app on 30 s previews of Apple's current top songs, then sign up.

@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "check:token": "node --experimental-strip-types scripts/check-token.ts",
     "check:side": "node --experimental-strip-types scripts/check-side.ts",
-    "encode:tape-art": "node scripts/encode-tape-art.mjs"
+    "encode:tape-art": "node scripts/encode-tape-art.mjs",
+    "check:keys": "node --experimental-strip-types scripts/check-keys.ts"
   },
   "dependencies": {
     "@react-three/fiber": "9.8.2",
