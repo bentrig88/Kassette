@@ -6,7 +6,7 @@ import { useMusicStore } from '../store/musicStore'
 import { usePlayerStore } from '../store/playerStore'
 import { isPreviewMode, loadCassetteQueue } from '../services/appleMusic'
 import { SIDE_MS, demoSideMs } from '../lib/tapeSide'
-import { useKeyboardNav } from '../hooks/useKeyboardNav'
+import { useDeckKeys } from '../hooks/useDeckKeys'
 import type { Cassette } from '../types/music'
 import { CassetteTapeBody } from './CassetteTapeBody'
 import { BackgroundDebug } from './BackgroundDebug'
@@ -149,7 +149,17 @@ export function CassetteCarousel() {
     setSelectedIndex(((newVi % N) + N) % N)
   }, [N, setSelectedIndex])
 
-  useKeyboardNav(goLeft, goRight, !isInserted)
+  // ← → choose a tape; Enter inserts it — only when the Insert Tape button is
+  // showing (not during the lift / flight, not for the tape already in).
+  useDeckKeys({
+    left: goLeft,
+    right: goRight,
+    enter: () => {
+      const tape = cassettes[((virtualIndexRef.current % N) + N) % N]
+      if (!tape || isInserting || (isInserted && currentCassette?.id === tape.id)) return
+      void handleInsert(tape)
+    },
+  }, !isInserted)
 
   async function handleInsert(cassette: Cassette) {
     // Measure cassette-item's static layout position to compute the lift offset.
@@ -298,6 +308,8 @@ export function CassetteCarousel() {
             exit={{ opacity: 0 }}
             transition={{ duration: 0.2 }}
             onClick={() => handleInsert(selectedCassette)}
+            title="Insert tape · Enter"
+            aria-keyshortcuts="Enter"
           >
             Insert Tape
           </motion.button>

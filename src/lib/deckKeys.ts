@@ -13,7 +13,7 @@ export type KeyTarget = {
   type: string | null
   role: string | null
   editable: boolean
-  /** Reached with the keyboard (`:focus-visible`), not merely left focused by a mouse click. */
+  /** Reached with the keyboard (Tab), not merely left focused by a mouse / touch press. */
   focusVisible: boolean
 } | null
 

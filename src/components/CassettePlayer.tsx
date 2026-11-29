@@ -17,7 +17,7 @@ import { useMotorSFX } from '../hooks/useMotorSFX'
 import { useTapeHiss } from '../hooks/useTapeHiss'
 import { useTapeWobble } from '../hooks/useTapeWobble'
 import { usePreviewAnalysis } from '../hooks/usePreviewAnalysis'
-import { useKeyboardNav } from '../hooks/useKeyboardNav'
+import { useDeckKeys } from '../hooks/useDeckKeys'
 import type { AudioQuality } from '../types/music'
 import { getTapeNormalizer, isFreeTempo } from '../services/featureNormalize'
 import { VU_DEFAULT } from '../lib/vuModel'
@@ -293,15 +293,44 @@ export function CassettePlayer() {
     else { try { getMusicKitInstance().seekToTime(0) } catch {/* */} }
   }
 
-  // ←/→ skip tracks while a tape is inserted (pre-insert the carousel owns the
-  // arrows). useKeyboardNav ignores keystrokes on focused inputs, so the filter
-  // sliders keep their native arrow-key behavior when focused.
-  // Ignored (and silent) while the tape flips.
-  useKeyboardNav(
-    () => { if (isFlipping()) return; playReg(); handlePrevTrack() },
-    () => { if (isFlipping()) return; playReg(); handleNextTrack() },
-    isInserted,
-  )
+  // The deck's keys while a tape is in (before that the carousel owns ← →
+  // and Enter): each presses its button — the same handler, its press and its
+  // click. Rules (focused controls, browser shortcuts, covered deck) are in
+  // lib/deckKeys.ts. All of them are ignored, silently, while the tape flips.
+  const pressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => { if (pressTimerRef.current) clearTimeout(pressTimerRef.current) }, [])
+  function flashPress(btn: string) {
+    setPressedBtn(btn)
+    if (pressTimerRef.current) clearTimeout(pressTimerRef.current)
+    pressTimerRef.current = setTimeout(() => setPressedBtn((b) => (b === btn ? null : b)), 150)
+  }
+  useDeckKeys({
+    left: () => { if (isFlipping()) return; playReg(); handlePrevTrack() },
+    right: () => { if (isFlipping()) return; playReg(); handleNextTrack() },
+    // Space: PLAY from stopped or a side's end (start, or flip); PAUSE while
+    // playing or paused (pause / resume). Nothing while a song loads.
+    space: () => {
+      const s = usePlayerStore.getState()
+      if (s.flipping) return
+      if (s.sideEnded || s.playbackState === 'stopped') { flashPress('play'); playReg(); void handlePlay() }
+      else if (s.playbackState === 'playing' || s.playbackState === 'paused') { flashPress('pause'); playReg(); handlePause() }
+    },
+    eject: () => { if (isFlipping()) return; flashPress('eject'); playEject(); void handleEject() },
+    stop: () => {
+      if (isFlipping() || usePlayerStore.getState().playbackState === 'stopped') return
+      flashPress('stop'); playReg(); handleStop()
+    },
+    ffStart: () => {
+      if (isFlipping() || usePlayerStore.getState().playbackState !== 'playing') return
+      setPressedBtn('ff'); playReg(); startFF()
+    },
+    ffEnd: () => { setPressedBtn((b) => (b === 'ff' ? null : b)); stopFF() },
+    rewindStart: () => {
+      if (isFlipping() || usePlayerStore.getState().playbackState !== 'playing') return
+      setPressedBtn('rewind'); playReg(); startFB()
+    },
+    rewindEnd: () => { setPressedBtn((b) => (b === 'rewind' ? null : b)); stopFB() },
+  }, isInserted)
 
   // Media Session API — maps Mac keyboard play/pause (and next/prev) to transport controls
   useEffect(() => {
@@ -861,6 +890,7 @@ export function CassettePlayer() {
         <button
           className="np-btn"
           disabled={!isInserted || !isPlaying}
+          title="REWIND · hold R" aria-keyshortcuts="R"
           onMouseDown={() => { playReg(); setPressedBtn('rewind'); startFB() }}
           onMouseUp={() => { setPressedBtn(null); stopFB() }}
           onMouseLeave={() => { setPressedBtn(null); stopFB() }}
@@ -877,7 +907,7 @@ export function CassettePlayer() {
           </div>
         </button>
         {/* STOP */}
-        <button className="np-btn" onClick={handleStop} disabled={!isInserted || playbackState === 'stopped'}
+        <button className="np-btn" onClick={handleStop} title="STOP · S" aria-keyshortcuts="S" disabled={!isInserted || playbackState === 'stopped'}
           onMouseDown={() => { playReg(); setPressedBtn('stop') }} onMouseUp={() => setPressedBtn(null)} onMouseLeave={() => setPressedBtn(null)}>
           <div className={`np-btn-slot np-btn-slot--sm${pressedBtn === 'stop' ? ' np-btn-slot--pressed' : ''}`}>
             <div className="np-btn-offset"><img src={A.imgButtonOffset} alt="" /></div>
@@ -888,7 +918,7 @@ export function CassettePlayer() {
           </div>
         </button>
         {/* PAUSE */}
-        <button className="np-btn" onClick={handlePause} disabled={!isInserted || (playbackState !== 'playing' && playbackState !== 'paused')}
+        <button className="np-btn" onClick={handlePause} title="PAUSE · Space" aria-keyshortcuts="Space" disabled={!isInserted || (playbackState !== 'playing' && playbackState !== 'paused')}
           onMouseDown={() => { playReg(); setPressedBtn('pause') }} onMouseUp={() => { if (playbackState === 'paused') setPressedBtn(null) }} onMouseLeave={() => setPressedBtn(null)}>
           <div className={`np-btn-slot np-btn-slot--sm${(pressedBtn === 'pause' || playbackState === 'paused') ? ' np-btn-slot--pressed' : ''}`}>
             <div className="np-btn-offset"><img src={A.imgButtonOffset} alt="" /></div>
@@ -899,7 +929,7 @@ export function CassettePlayer() {
           </div>
         </button>
         {/* PLAY */}
-        <button className="np-btn" onClick={handlePlay} disabled={!isInserted}
+        <button className="np-btn" onClick={handlePlay} title="PLAY · Space" aria-keyshortcuts="Space" disabled={!isInserted}
           onMouseDown={() => { playReg(); setPressedBtn('play') }}
           onMouseUp={() => { if (playbackState === 'playing') setPressedBtn(null) }}
           onMouseLeave={() => setPressedBtn(null)}>
@@ -915,6 +945,7 @@ export function CassettePlayer() {
         <button
           className="np-btn"
           disabled={!isInserted || !isPlaying}
+          title="F.F · hold F" aria-keyshortcuts="F"
           onMouseDown={() => { playReg(); setPressedBtn('ff'); startFF() }}
           onMouseUp={() => { setPressedBtn(null); stopFF() }}
           onMouseLeave={() => { setPressedBtn(null); stopFF() }}
@@ -931,7 +962,7 @@ export function CassettePlayer() {
           </div>
         </button>
         {/* EJECT */}
-        <button className="np-btn" onClick={handleEject} disabled={!isInserted}
+        <button className="np-btn" onClick={handleEject} title="EJECT · E" aria-keyshortcuts="E" disabled={!isInserted}
           onMouseDown={() => { playEject(); setPressedBtn('eject') }} onMouseUp={() => setPressedBtn(null)} onMouseLeave={() => setPressedBtn(null)}>
           <div className={`np-btn-slot np-btn-slot--lg${pressedBtn === 'eject' ? ' np-btn-slot--pressed' : ''}`}>
             <div className="np-btn-offset"><img src={A.imgButtonOffset} alt="" /></div>
