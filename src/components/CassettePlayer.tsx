@@ -752,7 +752,7 @@ export function CassettePlayer() {
           <div className="np-cassette-in-bay np-cassette-in-bay--3d" style={{ visibility: isInserted ? 'visible' : 'hidden' }}>
             <BayBoundary fallback={
               <div className="cassette-body cassette-body--new">
-                <CassetteTapeBody cassette={bayCassette} reelSpeed={reelSpeed} />
+                <CassetteTapeBody cassette={bayCassette} reelSpeed={reelSpeed} side={side} />
               </div>
             }>
               <Suspense fallback={null}>
@@ -772,7 +772,7 @@ export function CassettePlayer() {
         {!tapes3d && isInserted && currentCassette && (
           <motion.div ref={bayRef} className="np-cassette-in-bay" style={{ x: bayX, y: bayY, scale: bayScale, rotateX: bayRotateX, transformPerspective: 800 }}>
             <div className="cassette-body cassette-body--new">
-              <CassetteTapeBody cassette={currentCassette} reelSpeed={reelSpeed} />
+              <CassetteTapeBody cassette={currentCassette} reelSpeed={reelSpeed} side={side} />
             </div>
           </motion.div>
         )}

@@ -40,6 +40,8 @@ export interface TapeLook {
   template?: ArtTemplate | null
   /** Genre sticker (bars, "A", genre, track count) — a decal on side A. */
   sticker?: THREE.Texture | null
+  /** The same sticker with "B" — a decal on side B (the bay tape turns over). */
+  stickerB?: THREE.Texture | null
   /**
    * Clear shell (with `art`): hollow, see-through faces whose transparency
    * comes from the artwork's alpha (labels opaque, plastic clear), visible
@@ -238,6 +240,7 @@ type Mats = ReturnType<typeof buildShared>['base'] & {
   edge: THREE.MeshPhysicalMaterial
   lcd: THREE.MeshPhysicalMaterial
   sticker: THREE.MeshPhysicalMaterial
+  stickerB: THREE.MeshPhysicalMaterial
 }
 
 function shellMaterials(look: TapeLook, grain: THREE.Texture) {
@@ -305,6 +308,8 @@ export function TapeModel({
       map: look.sticker ?? null, roughness: 0.6, specularIntensity: 0.4, clearcoat: 0.1, clearcoatRoughness: 0.4,
       transparent: true, polygonOffset: true, polygonOffsetFactor: -2,
     })
+    m.stickerB = m.sticker.clone()
+    m.stickerB.map = look.stickerB ?? null
     return m
     // Look / LCD changes are applied in place below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -321,6 +326,8 @@ export function TapeModel({
     else mats.shell.copy(next.edge)
     mats.sticker.map = look.sticker ?? null
     mats.sticker.needsUpdate = true
+    mats.stickerB.map = look.stickerB ?? null
+    mats.stickerB.needsUpdate = true
     mats.shell.needsUpdate = true
     mats.edge.needsUpdate = true
     next.shell.dispose(); if (next.edge !== next.shell) next.edge.dispose()
@@ -453,9 +460,9 @@ export function TapeModel({
         </>
       )}
 
-      {/* Genre sticker, side A */}
-      {genre && side === 'A' && look.sticker && (
-        <mesh geometry={geo.stickerPlane} material={mats.sticker} position={[STICKER.cx, STICKER.cy, FACE + 0.03]} />
+      {/* Genre sticker: "A" on side A, "B" on side B (same place on its face) */}
+      {genre && (side === 'A' ? look.sticker : look.stickerB) && (
+        <mesh geometry={geo.stickerPlane} material={side === 'A' ? mats.sticker : mats.stickerB} position={[STICKER.cx, STICKER.cy, FACE + 0.03]} />
       )}
 
       {/* Wordmark (pad-printed) */}

@@ -7,6 +7,7 @@ import holoBodyArt from '../../assets/tapes/cassette8-body-flat.webp'
 import { STICKER } from './shapes'
 import type { TapeLook } from './TapeModel'
 import { measureArt } from './artTemplate'
+import type { Side } from '../../lib/tapeSide'
 import type { ArtTemplate } from './artTemplate'
 
 /**
@@ -73,11 +74,11 @@ function sampleEdge(img: HTMLImageElement): string {
   return `#${hex(r)}${hex(g)}${hex(b)}`
 }
 
-// ── Sticker (mirrors .ct-sticker: bars, white band with "A" box + genre / count) ──
+// ── Sticker (mirrors .ct-sticker: bars, white band with the side-letter box + genre / count) ──
 const stickerCache = new Map<string, THREE.CanvasTexture>()
 
-function makeSticker(color: string, genre: string, tracks: number): THREE.CanvasTexture {
-  const key = `${color}|${genre}|${tracks}`
+function makeSticker(color: string, genre: string, tracks: number, letter: Side): THREE.CanvasTexture {
+  const key = `${color}|${genre}|${tracks}|${letter}`
   const hit = stickerCache.get(key)
   if (hit) return hit
   const px = 20 // per mm
@@ -96,7 +97,7 @@ function makeSticker(color: string, genre: string, tracks: number): THREE.Canvas
   ctx.fillRect(0, H - bar, W, bar)
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, bar, W, H - 2 * bar)
-  // "A" box
+  // Side-letter box
   const box = 0.11 * bodyH
   const pad = 0.02 * W
   const cy = H / 2
@@ -106,7 +107,7 @@ function makeSticker(color: string, genre: string, tracks: number): THREE.Canvas
   ctx.font = `bold ${0.07 * bodyH}px Arial, sans-serif`
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.fillText('A', pad + box / 2, cy + 0.004 * bodyH)
+  ctx.fillText(letter, pad + box / 2, cy + 0.004 * bodyH)
   // genre + count
   const tx = pad + box + 0.03 * W
   ctx.textAlign = 'left'
@@ -142,7 +143,12 @@ export function useGenreLook(cassette: Cassette): TapeLook {
   }, [art])
   const info = art?.info ?? null
   const sticker = useMemo(
-    () => makeSticker(cassette.color, cassette.genre, cassette.tracks.length),
+    () => makeSticker(cassette.color, cassette.genre, cassette.tracks.length, 'A'),
+    [cassette.color, cassette.genre, cassette.tracks.length],
+  )
+  // The same sticker on side B (seen when the bay tape is turned over).
+  const stickerB = useMemo(
+    () => makeSticker(cassette.color, cassette.genre, cassette.tracks.length, 'B'),
     [cassette.color, cassette.genre, cassette.tracks.length],
   )
   const clear = url ? CLEAR_ART[url] ?? null : null
@@ -151,8 +157,9 @@ export function useGenreLook(cassette: Cassette): TapeLook {
     art: info ? art!.tex : null,
     template: info?.template ?? null,
     sticker,
+    stickerB,
     clear,
-  }), [info, art, sticker, clear])
+  }), [info, art, sticker, stickerB, clear])
 }
 
 /** Load + measure every genre's artwork; resolves when all are ready. */

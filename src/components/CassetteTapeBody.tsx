@@ -1,14 +1,17 @@
 import { useEffect, useRef } from 'react'
 import type { Cassette } from '../types/music'
 import * as CA from '../assets/tapes/cassetteAssets'
+import type { Side } from '../lib/tapeSide'
 
 interface Props {
   cassette: Cassette
   // 0 = stopped, 1 = normal play, 3 = FF (3× CW), -3 = rewind (3× CCW)
   reelSpeed?: number
+  /** The sticker's side letter (the bay tape after a flip shows B). */
+  side?: Side
 }
 
-export function CassetteTapeBody({ cassette, reelSpeed = 0 }: Props) {
+export function CassetteTapeBody({ cassette, reelSpeed = 0, side = 'A' }: Props) {
   const leftReelRef = useRef<HTMLImageElement>(null)
   const rightReelRef = useRef<HTMLImageElement>(null)
   const angleRef = useRef(0)
@@ -58,7 +61,7 @@ export function CassetteTapeBody({ cassette, reelSpeed = 0 }: Props) {
       <div className="ct-abs ct-sticker">
         <div className="ct-sticker-bar" style={{ background: cassette.color }} />
         <div className="ct-sticker-white">
-          <div className="ct-sticker-a">A</div>
+          <div className="ct-sticker-a">{side}</div>
           <div className="ct-sticker-info">
             <span className="ct-sticker-genre">{cassette.genre}</span>
             <span className="ct-sticker-track">{cassette.tracks.length} tracks</span>
